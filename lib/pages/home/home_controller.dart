@@ -1,0 +1,251 @@
+import 'package:ds_player/models/t4/t4.dart';
+import 'package:ds_player/pages/action/self_search_page.dart';
+import 'package:ds_player/pages/shared/category_filter.dart';
+import 'package:ds_player/pages/shared/home_site_feed.dart';
+import 'package:ds_player/common/widgets/paged.dart';
+import 'package:ds_player/pages/shared/vod_entry.dart';
+import 'package:ds_player/app/catalog.dart' show ProCatalog;
+import 'package:ds_player/router/app_pages.dart';
+import 'package:ds_player/services/site/site_service.dart';
+import 'package:ds_player/services/t4/t4_client.dart';
+import 'package:ds_player/utils/storage_pref.dart' show Pref;
+import 'package:get/get.dart';
+
+/// chips 下标 ↔ 分类映射（首页语义纯函数，单测直测）：slot = classes 纯下标、
+/// 不含推荐头位；点播 tabIndex 恒含推荐头，与基座 ±1 原语语义不同不可复用——
+/// 0047795 曾误统一致 chips/实际分类/右上角三方错位
+int homeChipIndexOf(
+  T4Category? cat,
+  List<T4Category> classes,
+  bool recHidden,
+) {
+  if (cat == null) return 0; // 推荐 chip（可见时恒居首）
+  final i = classes.indexWhere((e) => e.typeId == cat.typeId);
+  if (i < 0) return 0;
+  return recHidden ? i : i + 1;
+}
+
+/// chips 下标 → classes 下标（推荐 chip 由调用方 `_onChipTap` 先行短路）
+int homeClassIndexFromChip(int chipIndex, bool recHidden) =>
+    recHidden ? chipIndex : chipIndex - 1;
+
+/// 首页控制器：home 接口（class/filters/推荐）+ 推荐翻页 + 站内分类浏览。
+/// 完全独立于点播：数据源用独立配置的首页源（未配置则跟随点播当前源），
+/// 条目跳详情显式携带首页源 key（裸 T4Vod 会被详情页按点播源解析，源不同进不去）。
+/// 分类/筛选/回顶/chips 映射机制由 [CategoryFilter] 基座承载（原逐字重复上提）
+class HomeController extends PagedController<T4Vod>
+    with CategoryFilter<T4Vod> {
+  /// 当前浏览的分类；null = 推荐流（轮播/热播/推荐网格）
+  final selectedCat = Rxn<T4Category>();
+
+  /// 首页当前生效的模式（含授权回落，见 [ProCatalog.homeSourceModeEffective]）
+  String get sourceMode =>
+      ProCatalog.homeSourceModeEffective(Pref.homeSourceMode);
+
+  /// 浏览器模式：首页不拉任何影视源，内容区让位内置 WebView
+  bool get isBrowserMode => sourceMode == ProCatalog.homeSourceModeBrowser;
+
+  T4Client? _clientOf() {
+    if (isBrowserMode) return null;
+    // 首页用独立配置的首页源（设置-源管理），点播换源不影响首页
+    final site = SiteController.to.homeSite;
+    if (site == null) return null;
+    return T4Client(site);
+  }
+
+  /// 推荐流 home 快照链的语境代际：换源联动使在途链的 classes/filterCache
+  /// 写入失效（点播 _siteSeq 同款哲学——fetchPage 内部直接写这两样共享态，
+  /// 基座 _reloadSeq 只保 list 写入，保不住它们；旧源快照晚到会以旧源分类
+  /// 污染新语境 → chips 错位/列表空白）
+  int _homeSeq = 0;
+
+  @override
+  String? precheck() {
+    // 浏览器模式不拉源（2026-10-20）：未授权时首页恒为此模式
+    if (isBrowserMode) return '浏览器首页（不带规则源）';
+    return SiteController.to.homeSite == null
+        ? '请先在「我的 → 源管理」配置接口'
+        : null;
+  }
+
+  @override
+  void onInit() {
+    super.onInit();
+    // 未指定首页源（跟随模式）时，点播换源联动刷新；指定了首页源则只听首页源。
+    // 换源 = 新语境：旧源分类/筛选无意义，清列表出骨架防「新源名+旧源卡片」
+    // （ever 监听统一走 HomeSiteFeed，AUDIT §N2）
+    if (isBrowserMode) return; // 浏览器态不建换源监听（见 loadFirst）
+    HomeSiteFeed.instance.listen(_onHomeSiteChanged);
+  }
+
+  /// 浏览器模式下首屏加载空转（2026-10-20）。
+  /// 基类 onInit 会调本方法拉源；浏览器态没有影视源，若照常跑会白发起
+  /// 一轮请求并落空态（用户明确反对「不可用的功能还在后台跑」）。
+  @override
+  Future<void> loadFirst() async {
+    if (isBrowserMode) return;
+    await super.loadFirst();
+  }
+
+  Future<void> _onHomeSiteChanged() async {
+    filterCache.clear();
+    resetCategoryContext();
+    // 换源清分类上下文（对齐点播 tabIndex=0 语义）：selectedCat 残留时
+    // reload 直接走 category 分支——旧源 tid 传给新源（qjs 源直接
+    // stack overflow），且自愈条件 selectedCat==null 永不满足 → 空态
+    // 固化（荣耀真机「首页换源动不动出不来分类/列表」实锤 2026-09-26：
+    // 仅分类态换源坏、推荐流换源正常，「动不动」即此）
+    selectedCat.value = null;
+    _homeSeq++; // 语境切换：在途旧源快照链的 classes/filterCache 写入失效
+    await reload();
+  }
+
+  @override
+  Future<PagedResult<T4Vod>> fetchPage(int page) async {
+    final client = _clientOf();
+    if (client == null) {
+      // 换源/清源瞬间的竞态防御：不再抛「Null check operator used on a
+      // null value」到错误页，按无数据收场（precheck 通过后 current 被清）
+      return const PagedResult([]);
+    }
+    final cat = selectedCat.value;
+    if (cat != null) {
+      // 分类浏览模式：按分类 tid + 筛选翻页（classes 保持不动）
+      final res = await client.category(
+        tid: cat.typeId,
+        pg: page,
+        ext: filterSelection,
+      );
+      return PagedResult(res.list, hasNext: res.hasNext);
+    }
+    if (page == 1) {
+      final site = SiteController.to.homeSite;
+      if (site == null) return const PagedResult([]);
+      // force：首屏/下拉刷新不吃 TTL 快照（快照复用让给搜索热搜）
+      final seq = _homeSeq;
+      final res = await HomeSiteFeed.instance.snapshot(site, force: true);
+      // 快照期间语境已切换（换源联动）：旧源分类/筛选不得污染新语境
+      if (seq != _homeSeq) return const PagedResult([]);
+      classes.value = res?.classes ?? [];
+      filterCache
+        ..clear()
+        ..addAll(res?.filters ?? {});
+      final items = res?.list ?? <T4Vod>[];
+      // 首页推荐多数源支持 ac=category 同参数翻页；不可翻页时由空页终止
+      return PagedResult(items, hasNext: items.isNotEmpty);
+    }
+    final res = await client.category(tid: '', pg: page);
+    return PagedResult(res.list, hasNext: res.hasNext);
+  }
+
+  @override
+  Object keyOf(T4Vod item) => item.vodId;
+
+  /// chips 下标 ↔ 分类映射（薄委托 [homeChipIndexOf]，语义见其注释）
+  int chipIndexOf(T4Category? cat) =>
+      homeChipIndexOf(cat, classes, recommendHidden.value);
+
+  int classIndexFromChip(int chipIndex) =>
+      homeClassIndexFromChip(chipIndex, recommendHidden.value);
+
+  // 冷启动竞态自愈的退避计数/延迟已收敛基座 bootHealDelay/
+  // resetBootHeal（R3-1，见 reload 尾部）
+
+  @override
+  Future<void> reload() async {
+    await super.reload();
+    // 推荐无内容兜底：home 接口列表空但分类可用 → 隐藏「推荐」chip 并自动
+    // 落第一个分类（仅推荐流态求值；selectCategory 内部 reload 终止递归）
+    if (selectedCat.value == null &&
+        list.isEmpty &&
+        classes.isNotEmpty &&
+        !recommendHidden.value) {
+      recommendHidden.value = true;
+      await selectCategory(classes.first);
+      return;
+    }
+    // 冷启动本地服务源竞态自愈（2026-09-20 首版；2026-09-23 真机加长）：
+    // 首页首拉早于 drpys 等本地服务 autoStart 完成（Connection refused），
+    // HomeSiteFeed 吞错返回空 → 空态挂着等手刷。**窗口必须覆盖服务冷启动**：
+    // 2026-09-23 真机实测 drpy-node 冷启动 ≈10.5s（app 启动 → 5757 health OK），
+    // 原 3s×2=6s 窗口不够——自愈耗尽后永久空态（用户实锤：首页空而点播页
+    // 正常，因后者用 3/6/12s）。对齐点播页：3/6/12s 退避（总 21s），
+    // 「成功但全空」与异常同权，成功即复位计数。
+    final emptyBoot = selectedCat.value == null &&
+        list.isEmpty &&
+        classes.isEmpty;
+    if (!emptyBoot) {
+      resetBootHeal();
+      return;
+    }
+    if (bootHealExhausted) return;
+    // 自愈等待与后续重试期间保持加载态：首屏占位动图（home_page
+    // loadingPlaceholder）不被轮次间隙拆装重挂，动画从头播即不连贯
+    // （2026-09-29 用户实锤）。三次耗尽后 super.reload 已落 false → 空态。
+    loading.value = true;
+    final delay = bootHealDelay();
+    await Future<void>.delayed(delay);
+    // 延迟期间用户可能已手动刷新出数据或切了分类：重查再拉
+    if (selectedCat.value == null && list.isEmpty && classes.isEmpty) {
+      await reload();
+    }
+  }
+
+  /// 切回首页 tab 时空态补拉（tv34 reverse 断链实锤）：自愈窗口耗尽后空态
+  /// 永久挂起等手刷/重启，且 action reload 只救点播——用户切 tab 回首页是
+  /// 最自然的恢复入口。仅「彻底空」（推荐流 + 无分类无列表）时补拉，重置
+  /// 自愈计数给满 3/6/12s 窗口（tab 切换是用户驱动，无重试风暴风险）。
+  Future<void> ensureOnShow() async {
+    if (selectedCat.value != null || list.isNotEmpty || classes.isNotEmpty) {
+      return;
+    }
+    if (loading.value) return; // 首拉在途：交给在途链 + 自愈
+    resetBootHeal();
+    await reload();
+  }
+
+  /// 首页条目跳详情：显式携带首页源 key
+  void openDetail(T4Vod vod) {    final site = SiteController.to.homeSite;
+    if (site == null) return;
+    // mergeList 源合并上下文（docs/t4/MERGE-LIST-DESIGN.md）：与点播页同款——
+    // 分类态透传分类 tid，推荐流传 ''（推荐流合并），详情页把整流并表
+    // 「合并播放」选集；不传则退化普通单集详情
+    final cat = selectedCat.value;
+    openVod(Get.context!, site, vod,
+        categoryTid: cat?.typeId ?? '',
+        categoryName: cat?.name ?? '推荐',
+        onAction: (signal) {
+      if (signal.refresh) reload();
+      final ss = signal.selfSearch;
+      if (ss != null) {
+        Get.toNamed(Routes.actionSearch,
+            arguments: SelfSearchPageArgs(
+                site: site, keyword: ss.keyword, tid: ss.tid));
+      }
+    });
+  }
+
+  /// 点击分类：首页内刷新列表（不跳点播）；点「推荐」chip 回推荐流。
+  /// tvbox 式干脆切换：清列表 → 网格区骨架屏（分类栏常驻不闪，对齐点播）
+  Future<void> selectCategory(T4Category c) async {
+    if (selectedCat.value?.typeId == c.typeId) return;
+    selectedCat.value = c;
+    applyFiltersFor(c.typeId);
+    list.clear();
+    scrollResetSignal.value++;
+    await reload();
+  }
+
+  /// 回推荐流（「推荐」chip）
+  Future<void> backToRecommend() async {
+    // 推荐已隐藏（home 无内容）：不回推荐（chips 也无此按钮）
+    if (recommendHidden.value) return;
+    if (selectedCat.value == null) return;
+    selectedCat.value = null;
+    filters.clear();
+    filterSelection.clear();
+    list.clear();
+    scrollResetSignal.value++;
+    await reload();
+  }
+}
