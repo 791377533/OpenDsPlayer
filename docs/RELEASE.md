@@ -201,7 +201,7 @@ window_manager/native_device_orientation/extended_nested_scroll_view/media-kit 9
 | `release.yml` | 推 tag `v*`（须等于 pubspec 版本）或手动 workflow_dispatch | 三 job：android（版本守卫 + keystore 注入 + APK×3 + MPV 插件）→ windows（回归门禁 analyze/test + 文档闸门 + 7z 便携包）→ release（SHA256SUMS + 发 GitHub Release） |
 
 - **测试套件是 Windows 原生**（QJS 桥按 `native/windows/x64/*.dll` 加载、平台语义/ABI 守卫用例、port_reaper `/proc` 平台专属）：analyze/test 门禁统一跑 `windows-latest`；Ubuntu 只承担 Android 编译。2026-12-01 首跑实证：同一套件在 ubuntu 上 2160 过 / 23 挂，全部为平台/时区耦合。
-- **时区钉 `Asia/Shanghai`**（`TZ` 环境变量 + `Set-TimeZone` 双保险）：EPG「+0800 偏移换算到本机时区」等用例按开发机 +08:00 口径，runner 默认 UTC 会挂。
+- **时区钉 +08:00**：只允许 `Set-TimeZone -Id 'China Standard Time'`（改 OS 时区，Dart/CRT 无 `TZ` 变量时读 OS，与开发机同机制）。**勿设 `TZ` 环境变量**——Windows CRT 只认 POSIX 格式不认 IANA 名（`Asia/Shanghai`），设了反而回落 UTC（2026-12-01 二跑实证：EPG「+0800 偏移换算到本机时区」hour 8→0）。
 
 - **版本纪律自动化**：tag 与 pubspec `version` 不一致直接 fail（发版三件事的第 1、2 件事由版本守卫 + windows job 的 doc_check enforce 把关）。
 - **签名一致性**：CI 从仓库 Secret `ANDROID_DEBUG_KEYSTORE_B64` 注入 `~/.android/debug.keystore`（本体 `signingConfigs.getByName("debug")` 与插件 convention 共用该路径）。一次性配置：
