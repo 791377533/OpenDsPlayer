@@ -204,7 +204,7 @@ window_manager/native_device_orientation/extended_nested_scroll_view/media-kit 9
 - **时区钉 +08:00**：只允许 `Set-TimeZone -Id 'China Standard Time'`（改 OS 时区，Dart/CRT 无 `TZ` 变量时读 OS，与开发机同机制）。**勿设 `TZ` 环境变量**——Windows CRT 只认 POSIX 格式不认 IANA 名（`Asia/Shanghai`），设了反而回落 UTC（2026-12-01 二跑实证：EPG「+0800 偏移换算到本机时区」hour 8→0）。
 
 - **版本纪律自动化**：tag 与 pubspec `version` 不一致直接 fail（发版三件事的第 1、2 件事由版本守卫 + windows job 的 doc_check enforce 把关）。
-- **签名一致性**：CI 从仓库 Secret `ANDROID_DEBUG_KEYSTORE_B64` 注入 `~/.android/debug.keystore`（本体 `signingConfigs.getByName("debug")` 与插件 convention 共用该路径）。一次性配置：
+- **签名一致性**：CI 从仓库 Secret `ANDROID_DEBUG_KEYSTORE_B64` 注入维护者 debug.keystore，**三路写入**：`~/.android`（插件 convention 手写 signingConfig 读老路径）+ `$XDG_CONFIG_HOME/.android`（**AGP 9.x 本体 debug 签名走 XDG 规范**——2026-12-01 CI `find` 实证其在 `~/.config/.android/` 随机生成，旧路径命中不了）+ `ANDROID_USER_HOME`（防 runner 镜像漂移）。android job 末尾有签名自证步打印全部产物证书，必须等于本机指纹（`342f445d…f7b3`），不一致则覆盖升级会断。一次性配置：
   ```powershell
   [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.android\debug.keystore")) | Set-Clipboard
   ```
