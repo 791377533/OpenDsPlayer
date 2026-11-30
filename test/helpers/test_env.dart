@@ -1,5 +1,6 @@
 import 'dart:async' show FutureOr;
-import 'dart:io' show ContentType, Directory, HttpServer, HttpRequest;
+import 'dart:io'
+    show ContentType, Directory, FileSystemException, HttpServer, HttpRequest;
 
 import 'package:ds_player/http/init.dart';
 import 'package:ds_player/utils/box_backup.dart';
@@ -83,6 +84,21 @@ Future<void> resetAllBoxes() => resetBoxes(const [
       'musicFav',
       'musicLocal',
     ]);
+
+/// Windows 下删测试临时目录的 best-effort 退避重试：Hive.close() 的 Future
+/// 完成后句柄释放仍可能未收尾，立即删会偶发 errno 32（进程占用）炸
+/// tearDownAll（2026-12-01 CI 实证，site_trash_test）。~2s 内重试；仍占用
+/// 则放弃——临时目录在系统临时区自然清理，别让清理环节误杀整组测试结果。
+Future<void> deleteTempDirBestEffort(Directory dir) async {
+  for (var i = 0; i < 10; i++) {
+    try {
+      dir.deleteSync(recursive: true);
+      return;
+    } on FileSystemException {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+}
 
 /// 起 mock HTTP 服务（随机端口，T3 收敛 7 处手写 HttpServer.bind 模式）：
 /// [routes] 按 path 精确匹配，返回响应体字符串；[fallback] 兜底未命中路径。

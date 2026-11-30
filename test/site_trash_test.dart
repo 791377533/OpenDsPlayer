@@ -16,6 +16,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import 'helpers/test_env.dart' show deleteTempDirBestEffort;
+
 /// getApplicationSupportDirectory 打桩（C1 交叉用例：五路本地源扫描目录
 /// 钉进临时区，syncQjsLocalSources 真跑）
 class _FakePathProviderPlatform extends PathProviderPlatform {
@@ -38,8 +40,10 @@ void main() {
     PathProviderPlatform.instance = _FakePathProviderPlatform(temp.path);
   });
 
-  tearDownAll(() =>
-      Hive.close().whenComplete(() => temp.deleteSync(recursive: true)));
+  // 删除走 best-effort 退避重试（见 deleteTempDirBestEffort）——Windows 上
+  // Hive.close() 后立即删偶发 errno 32，把整组测试误判为失败
+  tearDownAll(
+      () => Hive.close().whenComplete(() => deleteTempDirBestEffort(temp)));
 
   T4Site siteOf(String key,
           {String api = 'https://x.example.com/api',
