@@ -1,5 +1,7 @@
 # 发版流水线：推 tag v*（须与 pubspec version 一致）或手动 workflow_dispatch。
 # 产物与 docs/RELEASE.md 手工出包完全同参：APK×3 ABI + MPV 插件 APK + Windows 7z + SHA256SUMS。
+# 回归门禁（analyze/test）在 windows job——测试套件是 Windows 原生（QJS 桥/平台语义用例），
+# 时区钉 Asia/Shanghai（EPG 时区用例按开发机口径）。
 # build/symbols*（混淆符号映射表）只留在 runner，绝不进 artifact / Release（RELEASE.md 铁律）。
 # 依赖一次性配置：仓库 Secret ANDROID_DEBUG_KEYSTORE_B64（维护者 debug.keystore 的 Base64，
 # 保证 CI 产物与存量用户已装版本签名一致，可覆盖升级）。
@@ -61,11 +63,6 @@ jobs:
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
           echo "mpv_ver=$mpv_ver" >> "$GITHUB_OUTPUT"
 
-      - name: 回归门禁（analyze 0 问题 + 全量测试）
-        run: |
-          flutter analyze --no-pub
-          flutter test --no-pub --exclude-tags=live
-
       - name: 注入 debug keystore（本体 signingConfigs.debug 与插件 convention 共用 ~/.android/debug.keystore）
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
@@ -105,7 +102,9 @@ jobs:
 
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    env:
+      TZ: Asia/Shanghai
     steps:
       - uses: actions/checkout@v4
 
@@ -115,8 +114,17 @@ jobs:
           channel: stable
           cache: true
 
+      - name: 系统时区钉 +08:00（EPG 等用例按开发机口径）
+        shell: pwsh
+        run: Set-TimeZone -Id 'China Standard Time'
+
       - name: flutter pub get
         run: flutter pub get
+
+      - name: 回归门禁（analyze 0 问题 + 全量测试，Windows 原生套件）
+        run: |
+          flutter analyze --no-pub
+          flutter test --no-pub --exclude-tags=live
 
       - name: 文档闸门（发版三件事：版本档案对齐等）
         shell: pwsh

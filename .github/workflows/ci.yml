@@ -1,5 +1,7 @@
-# CI（推送/PR 校验门）：analyze + 全量测试 + Android 编译冒烟。
-# 发版走 release.yml（tag v* 触发）；构建环境铁律见 docs/RELEASE.md §一。
+# CI（推送/PR 校验门）。
+# 测试套件是 Windows 原生（QJS 桥 / 平台语义用例，见 test/），门禁统一跑 windows-latest，
+# 时区钉 Asia/Shanghai（EPG 等时区敏感用例按开发机 +08:00 口径）；
+# Ubuntu 只承担 Android 编译冒烟。发版走 release.yml（tag v* 触发）。
 name: CI
 
 on:
@@ -16,7 +18,34 @@ env:
   FLUTTER_VERSION: '3.47.2' # 钉死（fork 生态耦合勿升，见 pubspec environment）
 
 jobs:
-  verify:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: 系统时区钉 +08:00（EPG 等用例按开发机口径）
+        shell: pwsh
+        run: Set-TimeZone -Id 'China Standard Time'
+
+      - name: flutter pub get（在线解析；git 依赖已钉 commit）
+        run: flutter pub get
+
+      - name: 静态门（0 问题）
+        run: flutter analyze --no-pub
+
+      - name: 全量测试（排除 live）
+        run: flutter test --no-pub --exclude-tags=live
+
+  build-android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -42,14 +71,8 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/**/gradle-wrapper.properties', 'ext/**/*.gradle.kts', 'ext/**/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: flutter pub get（在线解析；git 依赖已钉 commit）
+      - name: flutter pub get
         run: flutter pub get
-
-      - name: 静态门（0 问题）
-        run: flutter analyze --no-pub
-
-      - name: 全量测试（排除 live）
-        run: flutter test --no-pub --exclude-tags=live
 
       - name: Android 编译冒烟（Gradle/R8 链路）
         run: |
