@@ -152,6 +152,39 @@ jobs:
           if (-not $m) { Write-Error '无法从 pubspec.yaml 解析 version'; exit 1 }
           "ver=$($m.Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
 
+      - name: mdk-sdk 缓存（fvp CMake 构建期依赖，命中免 SourceForge 下载）
+        uses: actions/cache@v4
+        with:
+          path: C:/Users/runneradmin/AppData/Local/Pub/Cache/git/*/windows/mdk-sdk*
+          key: mdk-sdk-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+
+      - name: 预置 mdk-sdk（SourceForge 直连 CI 常超时，双源重试；就位后 deps.cmake 自动跳过联网）
+        shell: pwsh
+        run: |
+          $fvpWin = Get-ChildItem "$env:PUB_CACHE/git" -Directory -Filter 'fvp-*' |
+            ForEach-Object { Join-Path $_.FullName 'windows' } |
+            Where-Object { Test-Path (Join-Path $_ 'CMakeLists.txt') } | Select-Object -First 1
+          if (-not $fvpWin) { Write-Error 'pub cache 中找不到 fvp checkout（应先跑 flutter pub get）'; exit 1 }
+          $marker = Join-Path $fvpWin 'mdk-sdk/lib/cmake/FindMDK.cmake'
+          if (Test-Path $marker) { Write-Host 'mdk-sdk 已就位，跳过下载'; exit 0 }
+          $archive = Join-Path $fvpWin 'mdk-sdk-windows-x64.7z'
+          $urls = @(
+            'https://master.dl.sourceforge.net/project/mdk-sdk/nightly/mdk-sdk-windows-x64.7z?viasf=1',
+            'https://sourceforge.net/projects/mdk-sdk/files/nightly/mdk-sdk-windows-x64.7z'
+          )
+          $ok = $false
+          foreach ($u in $urls) {
+            curl.exe -L --fail --retry 3 --retry-all-errors --connect-timeout 30 -o "$archive.part" $u
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Write-Host "源不可达：$u"
+            Remove-Item "$archive.part" -ErrorAction SilentlyContinue
+          }
+          if (-not $ok) { Write-Error 'mdk-sdk 双源+重试均下载失败'; exit 1 }
+          Move-Item -Force "$archive.part" $archive
+          & "C:\Program Files\7-Zip\7z.exe" x $archive "-o$fvpWin" -y | Out-Null
+          if (-not (Test-Path $marker)) { Write-Error '解压后未见 mdk-sdk marker（压缩包根结构可能已变化）'; exit 1 }
+          Write-Host 'mdk-sdk 已预置'
+
       - name: 构建 Windows（与 RELEASE.md 手工命令同参）
         run: flutter build windows --release --obfuscate --split-debug-info=build/symbols-win --no-pub
 
