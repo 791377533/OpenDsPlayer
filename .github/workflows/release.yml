@@ -49,6 +49,9 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/**/gradle-wrapper.properties', 'ext/**/*.gradle.kts', 'ext/**/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
+      - name: flutter pub get（--no-pub 构建依赖 .dart_tool，缺这步 gradle 内 flutter 调用直接挂）
+        run: flutter pub get
+
       - name: 版本守卫（tag 须与 pubspec 一致）
         id: ver
         run: |
