@@ -186,6 +186,11 @@ jobs:
           Write-Host 'mdk-sdk 已预置'
 
       - name: 构建 Windows（与 RELEASE.md 手工命令同参）
+        env:
+          # hosted windows-latest 已滚 VS18/MSVC 14.52：experimental/coroutine 直接
+          # STL1011 静态断言（inappwebview fork 用 /await）。经 CL 环境变量给所有
+          # cl.exe 调用前置该抑制宏，零侵入仓库/插件代码；本机旧 VS 不受影响。
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
         run: flutter build windows --release --obfuscate --split-debug-info=build/symbols-win --no-pub
 
       - name: 7z 便携包（RELEASE.md 同参）
