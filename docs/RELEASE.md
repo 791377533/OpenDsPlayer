@@ -1,6 +1,6 @@
 # 出包与回归流程（RELEASE）
 
-> 状态：持续维护 ｜ 最后更新：2026-10-19
+> 状态：持续维护 ｜ 最后更新：2026-12-01
 > 五资产交付：Android 本体 APK ×3 ABI / Windows x64 便携包 / SHA256SUMS
 >（2026-09-23 v0.5.5 起 Windows 包每次发版必带，用户拍板）/ Android 插件 APK 按需。
 > 产物统一放 `pack/dist/`。版本策略与回归门禁见下。
@@ -190,3 +190,24 @@ window_manager/native_device_orientation/extended_nested_scroll_view/media-kit 9
 
 另：Gradle 侧弱网会写坏脚本编译缓存，症状与修复见 AGENTS.md「已知坑」
 （全量 Unresolved reference → 彻底重置 GRADLE_USER_HOME）。
+
+## 八、CI 自动发版（2026-12-01 起）
+
+`.github/workflows/` 两条流水线，产物与本文件手工出包命令**完全同参**：
+
+| 工作流 | 触发 | 行为 |
+|---|---|---|
+| `ci.yml` | push master / PR | analyze 0 问题 + 全量测试（exclude live）+ Android 编译冒烟（release 无混淆，验 Gradle/R8 链路），不出包 |
+| `release.yml` | 推 tag `v*`（须等于 pubspec 版本）或手动 workflow_dispatch | 三 job：android（门禁 + APK×3 + MPV 插件）→ windows（文档闸门 + 7z 便携包）→ release（SHA256SUMS + 发 GitHub Release） |
+
+- **版本纪律自动化**：tag 与 pubspec `version` 不一致直接 fail（发版三件事的第 1、2 件事由版本守卫 + windows job 的 doc_check enforce 把关）。
+- **签名一致性**：CI 从仓库 Secret `ANDROID_DEBUG_KEYSTORE_B64` 注入 `~/.android/debug.keystore`（本体 `signingConfigs.getByName("debug")` 与插件 convention 共用该路径）。一次性配置：
+  ```powershell
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.android\debug.keystore")) | Set-Clipboard
+  ```
+  粘到 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret。缺 Secret 时 android job 首步即明确报错。
+- **Gradle 离线开关**：仓库钉死 `org.gradle.offline=true`（防偷偷联网），CI 用 `sed` 临时放开**仅工作区、不入库**。
+- **符号铁律**：`build/symbols*` 只留在 runner，绝不进 artifact / Release。
+- **发版说明**：优先取 `pack/release_notes_v<ver>.md`，缺失则 `--generate-notes`。
+- **重跑幂等**：Release 已存在（tag 重推 / 手动重跑）→ `gh release upload --clobber` 重传六资产。
+- 构建环境：ubuntu-latest + JDK 24 + Flutter 3.47.2（钉死）；windows-latest（自带 VS2022 / 7-Zip，构建期联网拉 mpv-dev + ANGLE 两个公开 GitHub Releases 包属预期）。
