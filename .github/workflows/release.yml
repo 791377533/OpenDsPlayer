@@ -76,6 +76,14 @@ jobs:
           fi
           mkdir -p ~/.android
           printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          # AGP 9 的 debug keystore 解析未必落在 ~/.android（插件 convention 用
+          # user.home 生效、本体却随机生成——双路写入 ANDROID_USER_HOME 保险），
+          # 签名自证步会验证产物证书；若仍不对，find 定位 AGP 实际生成点
+          if [ -n "$ANDROID_USER_HOME" ] && [ "$ANDROID_USER_HOME" != "$HOME/.android" ]; then
+            mkdir -p "$ANDROID_USER_HOME"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
+          fi
+          echo "HOME=$HOME ANDROID_USER_HOME=${ANDROID_USER_HOME:-<unset>} ANDROID_SDK_HOME=${ANDROID_SDK_HOME:-<unset>}"
           # 指纹自证：应与维护者本机 debug.keystore 一致（发布说明/RELEASE.md 可查）
           keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null \
             | grep -E "Alias name|SHA256:" | head -4
@@ -99,6 +107,8 @@ jobs:
             echo "== $(basename "$apk")"
             "$apksigner" verify --print-certs "$apk" | grep -E "SHA-256 digest" | head -2
           done
+          # 若本体仍不对：定位 AGP 实际生成/使用的 debug.keystore（近 90 分钟新建）
+          find /home /tmp -name debug.keystore -mmin -90 2>/dev/null | head -5
 
       - name: 收集产物（命名同 dev.ps1 build-release + RELEASE.md）
         run: |
