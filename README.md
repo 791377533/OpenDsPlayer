@@ -59,7 +59,7 @@ DsPlayer 是一个**通用的规则聚合与运行环境管理工具**：以「�
 
 ## 快速开始（获取）
 
-预编译产物见 [Releases](https://github.com/hjdhnx/DsPlayerOpen/releases)：
+预编译产物见 [Releases](https://github.com/hjdhnx/OpenDsPlayer/releases)（推 tag 自动构建发布）：
 
 - **Android 本体**：arm64（主发）/ arm32（老设备）/ x86_64（模拟器），含 ExoPlayer 内核
 - **MPV 内核插件 APK**：安装后可在播放器设置中切换 MPV 内核
@@ -77,7 +77,7 @@ DsPlayer 是一个**通用的规则聚合与运行环境管理工具**：以「�
 | Flutter | **3.47.2** | fork 生态耦合，勿升 |
 | Dart | 3.13+ | 随 Flutter |
 | JDK | **24** | Gradle 9.x Kotlin DSL 必需 |
-| Android SDK | platform 35 / NDK 27 | 构建 Android 所需 |
+| Android SDK | platform 36 / NDK 随 Flutter | 构建 Android 所需（targetSdk 显式钉 28，为端内执行插件保留 exec/dlopen 能力，勿升） |
 | VS2022 Build Tools | C++ 工作负载 | 构建 Windows 桌面所需 |
 
 ### 构建命令
@@ -85,7 +85,7 @@ DsPlayer 是一个**通用的规则聚合与运行环境管理工具**：以「�
 ```bash
 flutter pub get
 flutter analyze                   # 0 error / 0 warning / 0 info
-flutter test                      # 单元测试（默认排除 live 标签）
+flutter test --exclude-tags=live  # 单元测试（live 用例需本地 drpyS 服务，默认排除）
 
 # —— Android release（arm64 单包，建议带 --obfuscate）——
 flutter build apk --release --split-per-abi --target-platform android-arm64 \
@@ -120,25 +120,32 @@ flutter build windows --release   # 产物 build/windows/x64/runner/Release/
 ## 项目结构
 
 ```
-lib/
-├── main.dart                    # 启动：binding → GStorage → 服务 → GetMaterialApp
-├── router/                      # 路由表
-├── http/                        # 网络层（dio：http2 / 重试 / gzip+br）
-├── models/                      # T4 数据模型（手写 fromJson，接口字段兼容）
-├── services/
-│   ├── t4/                      # T4 协议层：client / play_resolver / sniffer
-│   ├── drpy3/                   # drpy3 规则运行时（qjs_ultra 引擎）
-│   ├── browser/                 # 浏览器子系统（L0 模型 → L1 控制器 → L2 组件）
-│   ├── plugin_center/           # 插件中心 / 插件市场
-│   └── site_service / history_service / … 
-├── pages/                       # 模块布局：<mod>_controller + <mod>_page + widgets/
-│   # shell / home / vod / search / detail / live / browser / reader / music
-│   # plugins / agent / settings / lock / source_check / workspace / …
-├── plugin/
-│   ├── player_kernel/           # PlayerKernel 抽象 + ExoKernel + IJK + kernel_view
-│   └── mpv_kernel/              # MPV 内核（media_kit 自研 MpvKernel / MpvVideoView）
-├── common/ utils/               # 通用组件 / 主题 / 存储工具
-└── plugin_mpv/ … plugin_agent/  # Android 插件工程（MPV / QJS / Python / FFmpeg / IJK / Agent）
+OpenDsPlayer/
+├── lib/                         # 业务代码（Dart）
+│   ├── main.dart                # 启动：binding → GStorage → 服务装配 → GetMaterialApp
+│   ├── router/  http/           # 路由表 / 网络层（dio：http2 / 重试 / gzip+br）
+│   ├── models/                  # 数据模型（t4 / video / danmaku / common，手写 fromJson）
+│   ├── services/                # 四层单向依赖（禁止反向，见 docs/DESIGN.md）：
+│   │                            #   L1 基础设施 infra / log / diag / backup
+│   │                            #   L2 运行时适配 qjs_plugin / py_plugin / drpy3 / binary_plugin
+│   │                            #   L3 领域 site / t4 / music / media / cast / subtitle / security / …
+│   │                            #   L4 编排 gateway / agent / automation / browser / plugin_center / …
+│   ├── pages/                   # 页面模块：<mod>_controller + <mod>_page + widgets/
+│   │                            #   shell / home / vod / search / detail / live / browser /
+│   │                            #   reader / music / web / workspace / agent / plugins / settings / …
+│   ├── plugin/                  # 播放内核：player_kernel/（PlayerKernel 抽象 + ExoKernel +
+│   │                            #   kernel_view 唯一分叉点）+ mpv_kernel/（media_kit 自研 MpvKernel）
+│   └── common/  utils/          # 共享组件 / 常量 / 设计令牌 / 存储工具
+├── packages/                    # 自研子包：tvbox_core（协议内核）/ tvbox_native（QuickJS 桥 so）
+├── ext/                         # 7 个原生插件 gradle 工程：qjs / mpv / ffmpeg / ijk / python /
+│   │                            #   agent / bundle（安装器）+ build-conventions（共享构建约定）
+├── third_party/                 # vendored：video_player_android（fork）/ media3-fongmi-repo /
+│   │                            #   media_kit_libs_windows_video / toolkit_src
+├── android/  windows/           # Android 宿主 / Windows 桌面壳
+├── tools/                       # dev.ps1 开发 CLI + code_check / doc_check 门禁 + 出包脚本
+├── pack/                        # 图标源 / 发版说明（dist/ 产物 gitignore）
+├── docs/                        # 设计文档与版本档案（入口 docs/README.md）
+└── test/                        # 契约测试（live 标签用例需外部服务，默认排除）
 ```
 
 ---
