@@ -1,5 +1,6 @@
 # DR2/DR3 架构与链路 FAQ
 
+> 状态：已实施（dr2 侧链路说明仍有效；dr3 部分已被 qjs_ultra 换核取代，以 DR3-QJS-ULTRA-MIGRATION 为准） ｜ 最后更新：2026-12-01
 > ⚠️ **本文部分过时（2026-09-27）**：drpy3 已换核 qjs_ultra——「双 so / fjs
 > Rust 执行器」相关问答（〇速览表 dr3 列、spawn 对比中的 fjs 部分）以
 > **DR3-QJS-ULTRA-MIGRATION.md** §二 为准；dr2 侧（worker isolate/同步模型）仍然有效。

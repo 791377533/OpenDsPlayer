@@ -2,7 +2,7 @@
 
 > 状态：已实施 ｜ 最后更新：2026-10-01 ｜ 关联：qjs_ultra Release `build-20260927-28a79e3`（worker 化配套升 `975e55b3`，qjs 1.0.5）、
 > DsPlayer commit `e99c254`（换核）+ `2424fb9`（引擎 worker isolate 化）、dsplayer-plugin commit `d40fc01`（+ `86013e8` qjs 1.0.5）
-> 本文取代 DRPY3-PLUGIN-DESIGN.md 成为 drpy3 运行时的权威设计文档；
+> 本文取代 ~~DRPY3-PLUGIN-DESIGN.md~~（已移入 `archive/`，标背景资料）成为 drpy3 运行时的权威设计文档；
 > DR2-DR3-ARCHITECTURE-FAQ.md 中关于「双引擎/双 so」的问答已被本文 §二 取代。
 
 ## 一、结论速览（TL;DR）

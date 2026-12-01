@@ -1,6 +1,6 @@
 # DsPlayer 无人值守安全重构报告（refactor/auto-pass 分支）
 
-> 状态：已实施 ｜ 最后更新：2026-10-12 ｜ 关联版本：v0.9.8 后开发态 ｜ 关联代码：refactor/auto-pass 分支 beadc8de..72aab8cd
+> 状态：背景资料 ｜ 最后更新：2026-10-12 ｜ 关联版本：v0.9.8 后开发态 ｜ 关联代码：refactor/auto-pass 分支 beadc8de..72aab8cd
 
 ## 〇、执行摘要
 

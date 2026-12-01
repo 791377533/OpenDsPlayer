@@ -1,7 +1,7 @@
 # 首页浏览器模式设计（HOME-BROWSER-DESIGN）
 
 > 状态：部分实施（T0–T9 代码完成，真机 18 项待验） ｜ 最后更新：2026-10-20 ｜ 关联代码：lib/pages/browser/、lib/services/browser/、lib/services/browser_prefs.dart、lib/services/browser_downloader.dart、android/app/src/main/kotlin/com/dsplayer/ds_player/MainActivity.kt
-> 配套原型：[prototype/28-home-browser.html](prototype/28-home-browser.html) ｜ 实施交接单：[HOME-BROWSER-IMPLEMENTATION-PROMPT.md](HOME-BROWSER-IMPLEMENTATION-PROMPT.md)（分层架构 + 批次表 + DoD）
+> 配套原型：[prototype/28-home-browser.html](prototype/28-home-browser.html) ｜ 实施交接单：~~HOME-BROWSER-IMPLEMENTATION-PROMPT.md~~（从未入库，分层与批次内容已并入本文下方「实施记录」）
 >
 > **实施记录（2026-10-20）**：T0–T9 代码已按分层落地（L0 `services/browser/` 纯逻辑 + `browser_prefs` 存储单点；L1 `pages/browser/browser_controller.dart` + data/find mixin；L2 widgets 单点创建 WebView；L3 `browser_page.dart` 装配）。**L0 目录严格只含纯函数**：依赖 storage_pref 的 `browser_prefs.dart` 与依赖平台通道的 `browser_downloader.dart` 上移到 `lib/services/` 根，`test/browser_layer_test.dart` 自动守卫 import/Pref 单点/WebView 单点/兄弟互引四条纪律。能力矩阵全部接通；真机 §十七 清单因无设备在线未执行，不得视为已验收。
 

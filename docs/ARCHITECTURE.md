@@ -1,12 +1,29 @@
 # 目录结构与架构统筹方案
 
-> 状态：待实施（分期推进，见 §五） ｜ 最后更新：2026-11-04 ｜ 关联版本：v1.0.1
+> 状态：已实施（B1–B6 全部落地；`pages/common` 按方案保留 focus/ 与 scope_args.dart 不强行迁移） ｜ 最后更新：2026-12-01 ｜ 关联版本：v1.0.1
 > 目的：开源前把 `lib/` 与工程根的目录结构收敛到「声明式的、对陌生读者一眼可懂的」专业布局。**本方案只做「目录搬家 + import 批量对齐」，不改任何业务逻辑，定义上是零功能回退。**
+
+> **实施结果（2026-12-01 复核）**：本文原为「待实施」方案，B1–B6 实际已随 v1.0.1 收口。
+> 下方 §二「现状」与 §七「基线数据」是**实施前的历史快照**，保留用于对照，不代表当前结构；
+> 当前结构以 `CLAUDE.md` §目录 与 `docs/DESIGN.md` 为准。逐批验收证据：
+>
+> | 批次 | 出口判据 | 实测结果 |
+> |---|---|---|
+> | B1 命名残留与死目录 | `grep -c "product/pro_catalog" lib` = 0 | `lib/pages/pro/`、`lib/product/` 均不存在；`find lib -type d -empty` 无输出 |
+> | B2 pages/common 拆分 | 净迁出 ≥30 文件 | 46 → 8（仅剩 `focus/` 7 文件 + `scope_args.dart`，方案 §四已声明不强行迁）；`lib/common/` 扩至 36 文件 |
+> | B3 services 分域收敛 | 根平铺 40 → ≤15 | 根平铺 5 文件（`browser_downloader`/`browser_prefs`/`global_actions`/`history_service`/`plugin_center`，均属横切项） |
+> | B4 根目录收敛 | `plugin_*` 全入 `ext/` | `ext/` 含 7 个 `plugin_*` + `build-conventions`；`tool/`、`toolkit_src/` 已不存在 |
+> | B5 文档联动 | doc_check enforce 绿 | 通过 |
+> | B6 收尾回归 | 全门禁绿 | analyze 零问题 + 全量测试通过 |
 
 ## 〇、定位与边界
 
-### 本方案解决什么
-当前结构是**按"先有功能、边写边归"自然生长的结果**，开源后陌生开发者（以及潜伏的 Reviewer）第一眼会看到的几处混乱：
+### 本方案解决什么（以下为**实施前**现状，2026-11-04 快照，已全部消除）
+
+> 历史记录：本节 1–6 项描述的混乱在 B1–B4 中已逐项收敛，保留原文用于说明方案动因。
+> 如需了解当前结构，读 `CLAUDE.md` §目录 或 `docs/DESIGN.md`。
+
+当时的结构是按"先有功能、边写边归"自然生长的结果，开源后陌生开发者（以及潜伏的 Reviewer）第一眼会看到的几处混乱：
 
 1. `lib/pages/common/` 挂了 **46 个「全 App 级共享 UI 组件」（8613 行，139 个跨模块 import）**，而真正的通用基建目录 `lib/common/` 只有 12 个文件——**共享组件"反寄生"在页面模块里**，语义完全颠倒。
 2. `lib/services/` **根目录平铺 40 个 `.dart`**，归类不清（`play_resolver` 属 T4、`kernel_factory/`kernel_switcher/`kernel_bridge/`kernel_plugin` 属播放器内核、`debug_automation/`ui_actions` 属自动化），一眼分不出领域边界。
@@ -254,7 +271,10 @@ grep -rl "pages/common/app_sheet" lib test docs --include='*.dart' --include='*.
 
 ---
 
-## 七、基线数据附录（实施后对照）
+## 七、基线数据附录（实施**前**对照基线）
+
+> 下列数字是 2026-11-04 方案撰写时的起点，用于对照收敛幅度，**不是当前结构**。
+> 当前值见 §首「实施结果」表。
 
 - lib/ 顶层：pages 202 / services 173 / plugin 60 / utils 42 / models 15 / common 13 / http 6 / router 2 / product 1（B1 后归 app）
 - 空目录：lib/pages/pro/、lib/services/source_check/（B1 清理）

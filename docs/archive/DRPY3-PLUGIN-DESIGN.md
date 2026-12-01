@@ -1,5 +1,6 @@
 # Drpy3 规则集成设计（DRPY3-PLUGIN-DESIGN）
 
+> 状态：背景资料（已退役） ｜ 最后更新：2026-09-27
 > ⚠️ **本文已退役（2026-09-27）**：drpy3 运行时已换核 qjs_ultra（fjs 引擎与
 > libfjs.so 退役，drpy3 与 drpy2 共用 QJS 插件）——现行架构与机制见
 > **DR3-QJS-ULTRA-MIGRATION.md**（权威文档）。以下正文保留为 fjs 时代（2026-09-15

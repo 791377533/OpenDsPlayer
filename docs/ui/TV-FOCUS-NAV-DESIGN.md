@@ -182,7 +182,7 @@ $ADB -s <serial> shell input keyevent 82   # 菜单
 | **P3 其余页** | 电视三列、设置（滑条 ←→ 调值）、搜索输入方案、音乐/阅读器、弹层焦点陷阱全覆盖 | ✅ 2026-09-24 落地：showAppSheet 统一入口接 DsFocusScope 焦点陷阱（关闭回焦由 ModalRoute.restoreFocus 自带）；电视页矮视口适配（播放器区固定 340 溢出 56px 实锤 → 占可用高 55%）、三列 D-pad 实测全通（↑↓ 切项/OK 选台/列表跟随，原生 focusable + SDK 几何遍历免费获得）；小说阅读器 ←→ 翻章/OK 唤出上下栏/↑↓ 滚动；设置滑条（Slider 原生焦点调值）/搜索 IME/音乐控制排免费获得无代码增量；漫画阅读器键位登记待后续 |
 | **P4 原生与发布** | Manifest/banner/UiModeManager、**同一 APK 一体包交付（手机+TV 共用，leanback `required=false` 保手机可装，不拆 flavor）**、TV 真机（盒子）验收、文档回填 | ✅ 2026-09-24 代码落地并 debug 包验证：leanback/touchscreen `required=false` + tv_banner（纯 XML 零体积）+ LEANBACK_LAUNCHER 并存、isTvMode（UiModeManager）原生信号接通、确认无按键拦截；aapt 核对 APK Manifest 四项全在、构建/冷启动/横屏运行 0 异常；**盒子真机验收已于 2026-09-26/27 完成（当贝 MAX1 入列 `773f9db`、焦点六问题整改 `3be8d2b`、壳级导航定稿 `5e767d0`）；随 v0.7.0 发版（2026-09-28）** |
 
-**与既有排期的关系**：TV 形态与 [UI-POLISH-IMPLEMENTATION-PROMPT.md](UI-POLISH-IMPLEMENTATION-PROMPT.md) 的 UI 落地**并行不冲突**，但**同一页不要同时改**——建议 UI 落地先过 批次 0–2（基建 + 壳/首页/列表/详情），TV 形态从 P0 基建起跟进，避免同文件反复改。
+**与既有排期的关系**：TV 形态与 UI 美化批次（原交接单 `UI-POLISH-IMPLEMENTATION-PROMPT.md` 已删除，落地总说明见 [UI-POLISH-PROTOTYPE.md](UI-POLISH-PROTOTYPE.md)）**并行不冲突**，但**同一页不要同时改**——建议 UI 落地先过 批次 0–2（基建 + 壳/首页/列表/详情），TV 形态从 P0 基建起跟进，避免同文件反复改。
 
 ## 十一、风险与暂停条件
 
@@ -204,7 +204,7 @@ $ADB -s <serial> shell input keyevent 82   # 菜单
 ## 十二、参考
 
 - 对照实现：`<FongMi-TV>`（FongMi/TV）——`app/src/leanback/` 的 activity 布局与 `ui/` 目录可作 D-pad 交互的参考样本（**只读参考，不拷贝代码**）。
-- 仓库内相关：`docs/ui/UI-POLISH-IMPLEMENTATION-PROMPT.md`（批次 0 的 `Bp` 断点基建是 TV P0 的前置）、`lib/services/ui_actions.dart`（TV 验收的语义 id 基座）、`lib/utils/platform_utils.dart`（形态判定落点）。
+- 仓库内相关：`docs/ui/UI-POLISH-PROTOTYPE.md`（批次 0 的 `Bp` 断点基建是 TV P0 的前置；原交接单 `UI-POLISH-IMPLEMENTATION-PROMPT.md` 已删除）、`lib/services/automation/ui_actions.dart`（TV 验收的语义 id 基座）、`lib/utils/platform_utils.dart`（形态判定落点）。
 
 ## 十三、壳级导航交互定稿（2026-09-26 当贝 MAX1 真机反转，与上文冲突处以此为准）
 

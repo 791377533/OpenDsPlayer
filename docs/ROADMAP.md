@@ -1,161 +1,31 @@
 # DsPlayer 开发路线图（任务总索引）
 
-> 状态：持续维护 ｜ 最后更新：2026-10-20
-> 本文档是接下来所有开发事项的**总调度**。设计文档**已全部出齐**——
-> 每项任务都指向一份可直接执行的文档，按目标模式开发时：
-> **先读该文档全文 → 按文档「实施清单/验收」逐项做 → 完成后在本文档打勾**。
+> 状态：持续维护 ｜ 最后更新：2026-12-01
+> 本文档是**任务总调度**：阶段划分、任务→文档索引、完成标记。
+> 设计文档的**全量地图在 [README.md](README.md)**（由 `tools/doc_check.ps1` 闸门守着一一对应）——
+> 本页不再重复整份文档目录，只索引与「任务/阶段」相关的执行文档。
+> 逐版变更见 [changelog/README.md](changelog/README.md)（一版一档，权威版本索引）。
 
 ---
 
-## 文档总索引（按目录分组）
+## 任务 → 执行文档速查
 
-> 收纳标准：`t4/` T4 协议 / 源管理 / 播放链路协议 · `player/` 播放器内核 / 控制栏 / 渲染 / 伴生能力 · `plugin/` 插件体系全家族 · `agent/` 内置 Coding Agent · `archive/` 被取代的背景资料 · `music/` 音乐播放器 · `reader/` 小说漫画阅读与书架 · `ui/` 页面交互视觉 + App 级体验 · `infra/` 横切基建与专项审计 · `reference/` 外部资料快照。
+> 按「我要做什么」查执行文档；全量文档地图与状态见 [README.md](README.md)。
 
-### 顶层 · 活文档 / 总纲
+| 我要动 … | 执行文档 |
+|---|---|
+| T4 协议 / 源对接 / 播放解析 | [DESIGN.md](DESIGN.md) + [SOURCE-COMPAT.md](SOURCE-COMPAT.md) |
+| 出包 / 版本 / 回归门禁 | [RELEASE.md](RELEASE.md) |
+| 插件体系 / 各引擎插件 | [plugin/PLUGIN-DESIGN.md](plugin/PLUGIN-DESIGN.md) 起 |
+| 播放器内核 / 控制栏 / 渲染 | [player/](player/) 各主题文档 |
+| 页面 / 交互 / 视觉 | [ui/UI-REDESIGN.md](ui/UI-REDESIGN.md) + 各 PHASE 文档 |
+| 目录结构与分层 | [ARCHITECTURE.md](ARCHITECTURE.md)（已实施） |
+| 找任意文档 / 确认归属 | [README.md](README.md) |
+| 历史版本变更 | [changelog/README.md](changelog/README.md) |
 
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [DESIGN.md](DESIGN.md) | 项目定位 / T4 协议规格 / 架构分层（其余文档的协议基线） | 总纲 · 已交付 |
-| [ROADMAP.md](ROADMAP.md) | 本页：任务总调度（阶段划分 / 任务→文档索引 / 完成标记） | 活 · 持续 |
-| [SOURCE-COMPAT.md](SOURCE-COMPAT.md) | 源兼容矩阵（已知差异 17+ 条），新坑先补表再修 | 活 · 持续维护 |
-| [RELEASE.md](RELEASE.md) | 出包步骤 / 版本规则 / 回归门禁 / crash.log | 活 · 持续 |
+---
 
-### t4/ · T4 协议、源管理、源侧数据语义与播放链路协议
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [t4/ACTION-DESIGN.md](t4/ACTION-DESIGN.md) | T4 Action 动态页面设计（设置中心 / 插件 UI 基座） | 已交付 |
-| [t4/ACTION-INTEGRATION-GUIDE.md](t4/ACTION-INTEGRATION-GUIDE.md) | T4 Action 对接完整指南（壳子无关） | 已交付 |
-| [t4/FOLDER-DESIGN.md](t4/FOLDER-DESIGN.md) | vod_tag=folder 目录型条目适配（文件管理器式源） | 已实施（真机验收待做） |
-| [t4/MERGE-LIST-DESIGN.md](t4/MERGE-LIST-DESIGN.md) | 合并分类（mergeList=1）：整分类并表单线路选集 | 已实施（真机验收待做） |
-| [t4/PARSE-MANAGE-DESIGN.md](t4/PARSE-MANAGE-DESIGN.md) | 解析管理设计稿 | 已交付 |
-| [t4/PUSH-PROTOCOL.md](t4/PUSH-PROTOCOL.md) | push:// 与 co@ 聚合标识（push_agent 中转，单测覆盖） | 已实施 ✅ |
-| [t4/PROXY-PLAY.md](t4/PROXY-PLAY.md) | 代理播放模板（unified-proxy，设置可开 + 模板可改） | 已实施 ✅ |
-| [t4/SNIFFER-DESIGN.md](t4/SNIFFER-DESIGN.md) | Android 无感嗅探 / 自定义规则页 / 超时重试 / Windows headless | 主体 ✅（资源级嗅探待做） |
-| [t4/SOURCE-PROFILE.md](t4/SOURCE-PROFILE.md) | 多配置接口管理（单选启用 / 拖拽排序 / 整体切换）+ 接口/电视地址编辑 | 已实施 ✅ |
-
-### player/ · 播放器内核 / 控制栏 / 渲染 / 播放期行为与伴生能力
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [player/BUILD-MPV-LITE.md](player/BUILD-MPV-LITE.md) | 自编译精简 MPV 构建指南（体积裁剪；**2026-09-21 用户评估当前体积可接受，搁置**） | 搁置 |
-| [player/CONTROL-BAR-UNIFY-DESIGN.md](player/CONTROL-BAR-UNIFY-DESIGN.md) | 控制栏统一与内核无缝切换设计 | 已交付 |
-| [player/CONTROLBAR-VISUAL-REWORK.md](player/CONTROLBAR-VISUAL-REWORK.md) | 控制栏视觉规格返工任务书（P5） | 已交付 |
-| [player/DANMAKU-DEFLATE-FIX.md](player/DANMAKU-DEFLATE-FIX.md) | 弹幕 deflate 压缩修复任务书 | 已交付 |
-| [player/DANMAKU-DESIGN.md](player/DANMAKU-DESIGN.md) | 弹幕：解析 → 渲染 → 设置/快捷开关 全链路上线 | 已实施 ✅ |
-| [player/DANMAKU-API-INTEGRATION.md](player/DANMAKU-API-INTEGRATION.md) | 弹幕服务接入参考（外部实现）+ 差距核对 | 背景资料 |
-| [player/DOLBY-VISION-HDR-DESIGN.md](player/DOLBY-VISION-HDR-DESIGN.md) | 杜比视界 / HDR 播放支持（探测驱动按需启用，D1-D4 三批次：MPV gpu-next / DV 源探测 / 自动软解策略 / decoderFallback 恒开） | 设计稿 |
-| [player/EXO-DECODER-MODE-DESIGN.md](player/EXO-DECODER-MODE-DESIGN.md) | Exo 解码方式切换（硬解 / 软解透明化） | 已交付 |
-| [player/HARMONY-DIAG-DESIGN.md](player/HARMONY-DIAG-DESIGN.md) | 鸿蒙 4.2 播放兼容性诊断与日志增强 | 已交付 |
-| [player/HARMONY-EXO-COMPAT-DESIGN.md](player/HARMONY-EXO-COMPAT-DESIGN.md) | 鸿蒙 / 华为设备 Exo 解码兼容性处理 | 已交付 |
-| [player/HARMONY-DECODER-OPTIONS-DESIGN.md](player/HARMONY-DECODER-OPTIONS-DESIGN.md) | 鸿蒙 4.2 解码器备选方案（media3 升级 / 预编译软解扩展） | 已交付 |
-| [player/LIVE-DESIGN.md](player/LIVE-DESIGN.md) | 电视：lives 解析（同名合并多线路）/ 三列布局 / 双内核 / 收藏 | 已实施 ✅ |
-| [player/MPV-RENDER-DESIGN.md](player/MPV-RENDER-DESIGN.md) | MPV 插件三联修复（渲染分支化 / 控制栏 loading 兜底 / 开关生效时机） | 已实施（真机验收待做） |
-| [player/PLAYER-DISPLAY-DESIGN.md](player/PLAYER-DISPLAY-DESIGN.md) | 播放器分辨率直显 + 竖屏短剧全屏适配 | 已实施 |
-| [player/PLAYER-ENHANCE.md](player/PLAYER-ENHANCE.md) | 跳过片头片尾 / 倍速记忆 / 循环模式 / Android PiP | 已实施 ✅ |
-| [player/PLAYER-FIX-BATCH4-DESIGN.md](player/PLAYER-FIX-BATCH4-DESIGN.md) | 播放器问题批次④设计文档 | 已交付 |
-| [player/control-bar-mockup.html](player/control-bar-mockup.html) | 控制栏原型（html） | 原型 |
-
-### plugin/ · 插件体系全家族（机制 / 中心 / 分发 / 各引擎插件）
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [plugin/PLUGIN-DESIGN.md](plugin/PLUGIN-DESIGN.md) | 内核插件机制（检测 / 跨包 dlopen / 回退；§八 import 型统一生命周期标准） | 主体 ✅ |
-| [plugin/PLUGIN-CENTER-DESIGN.md](plugin/PLUGIN-CENTER-DESIGN.md) | 插件中心：zip/apk 导入 files 免安装 + 一键转换 | 已实施 ✅ |
-| [plugin/PLUGIN-DISTRIBUTION.md](plugin/PLUGIN-DISTRIBUTION.md) | 插件分发与版本管理（分发渠道矩阵待做） | 主体 ✅ |
-| [plugin/PLUGIN-BUNDLE-DESIGN.md](plugin/PLUGIN-BUNDLE-DESIGN.md) | 插件整合包（安装器壳）设计 | 已实施（2026-09-12） |
-| [plugin/BINARY-PLUGIN-DESIGN.md](plugin/BINARY-PLUGIN-DESIGN.md) | 二进制插件机制设计（通道②落地） | 已交付 |
-| [plugin/BATCH-20260917-DESIGN.md](plugin/BATCH-20260917-DESIGN.md) | 2026-09-17 需求批次（11 项：IDM+/首页错位/搜索布局/py 回归/服务预置/路径统一） | 已实施（2026-09-17） |
-| ~~plugin/BINARY-PLUGIN-IMPL-PROMPT.md~~ | 二进制插件机制实施提示词（已删除） | 施工单 |
-| [plugin/binary-plugin-prototype.html](plugin/binary-plugin-prototype.html) | 二进制插件原型（html） | 原型 |
-| [plugin/QJS-PLUGIN-DESIGN.md](plugin/QJS-PLUGIN-DESIGN.md) | QJS 插件（mpv 式 so 载体 + 宿主 FFI 执行） | 全部 ✅（v0.3.2 已发布） |
-| [plugin/PY-PLUGIN-DESIGN.md](plugin/PY-PLUGIN-DESIGN.md) | Py 爬虫源插件设计（Chaquopy） | 已实施（2026-09-09） |
-| [plugin/DRPY3-PLUGIN-DESIGN.md](plugin/DRPY3-PLUGIN-DESIGN.md) | drpy3 规则集成设计（fjs 引擎） | 已实施（2026-09-13） |
-| [plugin/DR2-OPT-DESIGN.md](plugin/DR2-OPT-DESIGN.md) | DR2（drpy2/QJS）适配优化方案 | 已实施（2026-09-14） |
-| [plugin/DR2-DR3-ARCHITECTURE-FAQ.md](plugin/DR2-DR3-ARCHITECTURE-FAQ.md) | DR2/DR3 架构与链路 FAQ | 已交付 |
-
-### agent/ · App 内置 Coding Agent
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [agent/AGENT-DESIGN.md](agent/AGENT-DESIGN.md) | App 内置 Coding Agent（NextChat H5 离线包 + Dart AgentRuntime + 本地脚本工具闭环） | 代码层 + 真机验收 ✅（2026-09-11；py eval 扩展延后） |
-
-### archive/ · 被明确取代 / 降级为背景资料
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [archive/AGENT_INTEGRATION.md](archive/AGENT_INTEGRATION.md) | 早期「极简自主 Coding Agent」实施文档（重构为 AGENT-DESIGN，本件留作背景） | 归档 · 已取代 |
-
-### music/ · 音乐播放器及其形态演进
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [music/MUSIC-PLAYER-DESIGN.md](music/MUSIC-PLAYER-DESIGN.md) | 音乐播放器（悬浮球 / 通知栏 / 锁屏 / 我的音乐） | 已实施（2026-09-12 真机 K60 Ultra 验收） |
-| [music/MUSIC-PLAYER-PROTOTYPE.html](music/MUSIC-PLAYER-PROTOTYPE.html) | 音乐播放器六屏原型（html） | 原型 |
-| [music/MUSIC-BALL-FUSION-DESIGN.md](music/MUSIC-BALL-FUSION-DESIGN.md) | 音乐挂件融合（悬浮球 × 迷你条 × 灵动岛） | 已实施 + 真机验收（2026-09-12） |
-| [music/MUSIC-BALL-FUSION-PROTOTYPE.html](music/MUSIC-BALL-FUSION-PROTOTYPE.html) | 挂件融合原型（html） | 原型 |
-
-### reader/ · 小说 / 漫画阅读与书架
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [reader/READER-DESIGN.md](reader/READER-DESIGN.md) | novel:// 与 pics:// 阅读协议：小说 / 漫画阅读器 + 独立书架 Tab + 离线下载 | 已实施（标杆源真机验收 2026-09-07） |
-| [reader/BOOKSHELF-DESIGN.md](reader/BOOKSHELF-DESIGN.md) | 书架迭代三：本地 TXT 导入 / 导出 TXT / 统一书柜 / 搜索筛选统计 | 已实施（模拟器验收过，真机验收待做） |
-
-### ui/ · 页面 / 交互 / 视觉设计 + App 级体验功能
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [ui/UI-MATURITY-REFACTOR-PLAN.md](ui/UI-MATURITY-REFACTOR-PLAN.md) | UI 机制成熟度重构（对标 Immich 90 分，Pro 2.x）：T1 SettingTile 行级 DSL + T2 字号/间距 token + T3 三态收口 + T4 site_manage 拆分；pages 预期 77k→6.2~6.5 万；与 DEGPL-B3 并行两线 | 待实施 |
-| [ui/UI-DESIGN.md](ui/UI-DESIGN.md) | 成品（peekpro）逐屏拆解 / 交互需求来源 | 已交付 |
-| [ui/UI-REDESIGN.md](ui/UI-REDESIGN.md) | 「放映手册」设计语言总纲 | 阶段 1 ✅ |
-| [ui/UI-REDESIGN-PHASE2.md](ui/UI-REDESIGN-PHASE2.md) | 阶段 2–5 组件 / 页面级实施规格 | 大部分 ✅ |
-| [ui/UI-REDESIGN-PHASE3.md](ui/UI-REDESIGN-PHASE3.md) | 日场/夜场令牌双轨 + 背景系统 2.0 + 外观四分组 + 纯黑主题入口 | 已实施（待手动验收） |
-| [ui/UI-COMPACT-REDESIGN.md](ui/UI-COMPACT-REDESIGN.md) | UI 紧凑化整改计划（Phase 4 · Density） | 已交付 |
-| [ui/VOD-REFRESH-DESIGN.md](ui/VOD-REFRESH-DESIGN.md) | 点播页分类切换局部刷新（loading 收窄到网格 sliver） | 已实施 |
-| [ui/VOD-PAGING-DESIGN.md](ui/VOD-PAGING-DESIGN.md) | 翻页健壮性（重复页判到底 / 失败可重试 / footer 三态）+ 分类选择面板 | 已实施 |
-| [ui/VOD-PERF-OPT-DESIGN.md](ui/VOD-PERF-OPT-DESIGN.md) | VOD 列表图片管线性能优化 | 已实施 |
-| [ui/VOD-PUSH-ENTRY-DESIGN.md](ui/VOD-PUSH-ENTRY-DESIGN.md) | 点播页主动推送入口 | 已交付 |
-| [ui/HISTORY-FAV-LAYOUT-DESIGN.md](ui/HISTORY-FAV-LAYOUT-DESIGN.md) | 历史 / 收藏页布局切换 | 已交付 |
-| [ui/INPUT-CLEARABLE-DESIGN.md](ui/INPUT-CLEARABLE-DESIGN.md) | 输入框统一 Clearable（清除按钮） | 已交付 |
-| [ui/PROFILE-DESIGN.md](ui/PROFILE-DESIGN.md) | 「我的」页面重设计 | 已交付 |
-| ~~ui/PROFILE-IMPL-PROMPT.md~~ | 「我的」页面重设计实施提示词（已删除） | 施工单 |
-| [ui/PROFILE-PROTOTYPE.html](ui/PROFILE-PROTOTYPE.html) | 「我的」页原型（html） | 原型 |
-| [ui/IMPORT-BACK-NAV-DESIGN.md](ui/IMPORT-BACK-NAV-DESIGN.md) | 外部导入的返回导航与任务栈隔离 | 已实施 |
-| [ui/IMPORT-AUTO-ROUTE-DESIGN.md](ui/IMPORT-AUTO-ROUTE-DESIGN.md) | 外部导入自动路由（dr3 等；spider/drpy3→dr3 更名） | 已实施（2026-09-14） |
-| [ui/import-route-prototype.html](ui/import-route-prototype.html) | 导入路由原型（html） | 原型 |
-| [ui/CHILD-LOCK-DESIGN.md](ui/CHILD-LOCK-DESIGN.md) | 童锁（启动验证）：七段 LED 拼数字 + 设置页安全卡片 | 已实施（真机验收待做 2026-09-11） |
-| [ui/child-lock-prototype.html](ui/child-lock-prototype.html) | 童锁原型（html） | 原型 |
-| [ui/child-lock-prototype-flutter.html](ui/child-lock-prototype-flutter.html) | 童锁 Flutter 原型（html） | 原型 |
-
-### infra/ · 横切基建与专项审计（网关 / 日志诊断 / 体积性能复用审计）
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [infra/LOCAL-PROXY-MCP-DESIGN.md](infra/LOCAL-PROXY-MCP-DESIGN.md) | 本地网关 9978（代理 + mediaProxy）+ MCP 源调试服务 | G1-G6 ✅（真机验收） |
-| [infra/PY-QJS-DR3-PROXY-INJECTION-AUDIT.md](infra/PY-QJS-DR3-PROXY-INJECTION-AUDIT.md) | PY / QJS / DR3 三引擎本地代理 getProxyUrl 注入适配审计 | 已交付（2026-09） |
-| [infra/LOGGER-DESIGN.md](infra/LOGGER-DESIGN.md) | 日志审计机制与悬浮日志窗（LogBus 汇聚层 + 审计轨 + 悬浮窗） | 代码层 ✅（真机验收待做 2026-09-10） |
-| ~~infra/LOGGER-IMPL-PROMPT.md~~ | 悬浮日志机制实施交接提示词（已删除） | 施工单 |
-| [infra/logger-mockup.html](infra/logger-mockup.html) | 悬浮日志窗原型（html） | 原型 |
-| [infra/logger-mockup-flutter.html](infra/logger-mockup-flutter.html) | 悬浮日志窗 Flutter 原型（html） | 原型 |
-| [infra/APK-SIZE-20MB.md](infra/APK-SIZE-20MB.md) | APK 极致精简调研（20MB 档；arm64 已压至 11.4MB） | 主体 ✅（§4 微优化未做完） |
-| ~~infra/IMAGE-PY-PERF-AUDIT-DESIGN.md~~ | 图片管线与 py 插件性能审计 & 改进方案（已删除） | 背景资料 |
-| ~~infra/IMAGE-PY-PERF-AUDIT-REVIEW.md~~ | 性能设计文档落地评审（已删除） | 背景资料 |
-| ~~infra/IMAGE-PY-PERF-DEV-PLAN.md~~ | 图片管线与 py 插件性能改造开发执行文档（已删除） | 背景资料 |
-| [infra/REUSE-AUDIT.md](infra/REUSE-AUDIT.md) | 代码复用性审计报告 | 已交付 |
-| ~~infra/REUSE-REFACTOR-PROMPT.md~~ | REUSE 重构实施提示词（已删除） | 背景资料 |
-
-### reference/ · 外部资料快照（原文不改动）
-
-| 文档 | 说明 | 状态 |
-|---|---|---|
-| [reference/_apidoc.txt](reference/_apidoc.txt) | 外部 API 文档快照（txt） | 外部 |
-| [reference/quickjs-android-api-docs.html](reference/quickjs-android-api-docs.html) | QuickJS Android 2026 JS API 完整文档（§23 全局速查表；QJS 引擎能力文档） | 外部 |
-| [reference/deepseek_markdown_20260912_65f101.md](reference/deepseek_markdown_20260912_65f101.md) | 外部资料：Flutter 小说阅读器沉浸式全屏阅读方案 | 外部 |
-
-> 另见仓库级工具说明 [tools/README.md](../tools/README.md)（dev.ps1 开发 CLI：analyze/test/出包/DebugAutomation 封装 + stats.ps1 代码量统计）。
-
-## 当前状态快照（2026-09-04）
+## 当前状态快照（2026-09-04 里程碑，历史记录）
 
 | 项 | 状态 |
 |---|---|
@@ -183,7 +53,10 @@
 | 已知未解：纯音频封面判定待调（MPV 渲染已根修，见 [MPV-RENDER-DESIGN](player/MPV-RENDER-DESIGN.md)） | ⏳ |
 | 安装包（v0.4.7，2026-09-21） | `pack/dist/`：本体 arm64 16.6MB · arm32 16.4MB · x86_64 16.8MB · MPV 插件 1.0.2（8.1/16.3MB 双形态）· QJS 插件 1.0.1（3.1MB）· Windows setup 上一版 |
 
-质量门基线：`flutter analyze` 0 issue · `flutter test` **750 通过**（3 失败均为存量环境性：action_live 2 例基线即失败 + t4_integration 需本地 drpyS :5757 常驻，未起则超时失败属预期）。
+> ⚠️ **本节是 2026-09-04 的里程碑快照，早于当前版本（1.0.2）。** 仅作历史记录，
+> 不代表现状；当前版本与产物见 [changelog/README.md](changelog/README.md)（权威版本索引）
+> 与 `pubspec.yaml`。
+
 **环境铁律**：优先用 `tools/dev.ps1`（环境自动处理）；手动执行每条 flutter/gradle 命令前
 `unset PUB_HOSTED_URL FLUTTER_STORAGE_BASE_URL` + 钉 SDK（见 [RELEASE.md](RELEASE.md) §一）。
 
@@ -322,10 +195,12 @@
 - [x] #4 py 插件回归修复 + 版本回收 1.0.5/vc10（默认 audit、严格层仅 hard 安装、开关开=off、撤 grant/权限声明/GrantActivity/AIDL 探针；selfcheck_fs_guard 三模式自检过；assembleRelease 构建过）
 - [x] #8 整合包重打（Bundle 1.0.5/vc6，五插件 pluginVersion==versionName 校验全过；py 单包已出 pack/dist）
 
-## 阶段 J：2026-09-17 起的迭代批次（v0.4.1 → v0.4.7，逐版档案见 changelog）
+## 阶段 J：2026-09-17 起的迭代批次（v0.4.1 起，逐版档案见 changelog）
 
 > 本段为版本级索引（细则以各版档案为准）。阶段 I 之后的连续迭代不再逐项拆阶段，
 > 统一按版本归档；每版均走 [RELEASE.md](RELEASE.md) 发版三件事 + 回归门禁。
+> **完整版本表在 [changelog/README.md](changelog/README.md)（一版一档，倒序）**——
+> 本页只列到 v0.4.7 为止的历史锚点，之后版本（v0.4.8 → v1.0.2）不再逐版复制，避免双源漂移。
 
 | 版本 | 主题 | 档案 |
 |---|---|---|
@@ -336,6 +211,7 @@
 | v0.4.5 | 源管理手动源分离（列表/添加/搜索/编辑）+ CMS gzip 修复 | [v0.4.5](changelog/v0.4.5.md) |
 | v0.4.6 | todo4 全量批次（20 项需求）+ 市场应用类条目（IPTV/洛雪）+ 电视源全面增强 | [v0.4.6](changelog/v0.4.6.md) |
 | v0.4.7 | MPV 原生 DASH 播放 + todo7 批次 + 弹幕匹配大补齐 + QJS 源码入仓 | [v0.4.7](changelog/v0.4.7.md) |
+| v0.4.8 → **v1.0.2** | 见 changelog 索引（72 版完整一览） | [changelog/README.md](changelog/README.md) |
 
 **跨版本的主线推进**（散落在上述版本里，单独列出以免淹没）：
 
@@ -361,7 +237,7 @@
 - [ ] 系统精修：背景参数化滑条（了结 Phase 3 遗留）+ 网格纵横比 + 图标走查与子集化（图标审计：custom_icon.ttf 15KB 已足够小）
 - [ ] 无障碍收尾：Semantics 语义标签 + touch target ≥44dp 走查
 
-## 阶段 L：TV / 盒子形态（一体包 + 竖屏/横屏双界面模式 + 焦点导航，待启动）
+## 阶段 L：TV / 盒子形态（一体包 + 竖屏/横屏双界面模式 + 焦点导航，已实施）
 
 > 执行文档：[ui/TV-FOCUS-NAV-DESIGN.md](ui/TV-FOCUS-NAV-DESIGN.md)（界面模式/形态判定 → 方向与布局联动 → Flutter 焦点体系 →
 > 组件层 → 逐页改造 → 原生侧 → 键位表 → 验收 → P0–P4 计划 → 风险与暂停条件）；
@@ -369,8 +245,8 @@
 > **2026-09-24 用户定案**：手机/TV **一体包**（同一 APK 不拆 flavor）；UI 整分**竖屏/横屏双模式**——手机自动识别
 > 默认竖屏、TV 自动识别横屏，设置（外观 tab「界面模式」）可手动切换，手机切横屏用于调试预览 TV 同构 UI。
 > 动因见 [ui/COMPETITIVE-GAP-ANALYSIS.md](ui/COMPETITIVE-GAP-ANALYSIS.md) §四 差距 ①。
-> 现状基线（2026-09-21 实读、2026-09-24 复核）：**焦点基础设施为零**（全仓仅 3 个文件用 `FocusNode`，都是输入框/弹层）、
-> 无 TV 形态判定、**app 方向不锁定**（唯一方向控制在播放器全屏 `fullscreen.dart`）、Manifest 无 leanback 声明。
+> **起始基线（2026-09-21 实读，P0 前快照）**：焦点基础设施为零、无 TV 形态判定、app 方向不锁定、Manifest 无 leanback 声明。
+> 上述四项已在 P0/P4 全部补齐，故此处保留为「改造前」对照。
 > **注意**：TV 是新形态，不属「桌面最小化冻结条款」范围，
 > 但禁止把 TV 逻辑塞进 `isDesktop` 分支（应独立 `isTv` / `FormFactor`）。
 
@@ -382,11 +258,12 @@
 - [x] TV 版横屏布局深化（2026-09-24 用户纠偏后立项）：内容页变体分叉修复后，横屏模式仍需按**原型 [ui/prototype/19-tv-landscape.html](ui/prototype/19-tv-landscape.html)**（960×540 1:1 设计稿，6 屏：01 首页/02 点播/03 详情/04 电视/05 搜索/06 设置）做 TV 版重排；**执行曾走 ~~ui/TV-LANDSCAPE-IMPLEMENTATION.md~~（交接单已删除）**——首页大轮播+大海报行（10-foot 字号/组件）、详情左海报右选集横排、设置左侧大导航、焦点态规格（朱红 2px 描边+5px 光晕+scale1.06+角标徽章）。分批实施，每批 analyze/test + 模拟器截图验收（2026-09-24 批次 1–3 全部落地并 AVD 验收：壳 TV Rail/顶栏、首页 TV Banner+热播 129 卡、点播筛选常驻列+6 列网格、详情横屏一屏化、设置左分组栏、焦点光晕+徽章基建；~~isTv 焦点视觉/翻页拦截/提示卡须盒子真机~~→已验收 2026-09-26/27 当贝 MAX1（`3be8d2b`/`769c61d`）；~~搜索九宫格按 IME 优先口径暂不做~~→已反转，见下条）
 - [x] **TV 键盘与手机推送输入（2026-09-24 用户拍板立项，IME 优先旧口径反转）**：照 FongMi/TV 范式全面补齐 TV 文字输入——搜索页左置 **7 列自绘键盘**（功能行 7 键+字符区，键帽 DsFocusable，KeyRepeat 连删，搜索后键盘收起）+ 右历史/热搜词区焦点化 + **手机推送输入**（网关 `/action?do=search|push|setting` 协议与 FongMi 同名同参 + push 伪站直链播放 + 推送引导页二维码 + 手机 Web 面板 3 tab：搜索/推送/设定）；中文主力=点选历史/热词+手机打字推送，拼音联想/语音不做（生态不可用）；低频输入场景照 FongMi 保持系统 IME + Web 设定兜底。**设计文档：[ui/TV-KEYBOARD-PUSH-DESIGN.md](ui/TV-KEYBOARD-PUSH-DESIGN.md)；裁决原型：[ui/prototype/20-tv-keyboard-push.html](ui/prototype/20-tv-keyboard-push.html)（取代原型 19 · 05 搜索九宫格屏）**。P0 键盘+搜索 TV 化 → P1 推送链路（2026-09-24 完成 + tv34 验收 + **随 v0.5.6 发版**：tag/Release 五资产；验收修复六连含键盘互斥占位；连带完成=TV 侧栏补我的入口/首页·搜索·书架常驻开关联动三形态/页内返回补齐（音乐/阅读器/横屏详情）；**v0.5.7 追补横屏三修（3820dd4/aeb 前后：状态栏常驻隐藏/壳顶栏移除/挖孔黑条/童锁横屏布局重排/界面模式 id 常驻化）随 v0.5.7 发版**；遗留=词区 D-pad 跨区**显式**导航、do=danmaku|control 等协议位待议（~~isTv 焦点视觉真机、连删 KeyRepeat 真机~~→键盘已过 2026-09-26 盒子验收 `3be8d2b`）；**追立：横屏详情页两列布局设计（用户实锤选集纵向空间不足——左播放+信息/右线路+选集独占全高），已实施 `c85f4c6`（2026-09-25，tv34 验收）**：[ui/TV-DETAIL-TWO-COLUMN-DESIGN.md](ui/TV-DETAIL-TWO-COLUMN-DESIGN.md) + [原型 21](ui/prototype/21-tv-detail-two-column.html)）
 
-## 阶段 M：竞品对照得出的另两块短板（待排期）
+## 阶段 M：竞品对照得出的另两块短板（M1 部分实施，M2 待排期）
 
 > 依据：[ui/COMPETITIVE-GAP-ANALYSIS.md](ui/COMPETITIVE-GAP-ANALYSIS.md) §四。**排在阶段 L 之后**（L 是结构性缺口，M 是深度补齐）。
 
-- [ ] M1 **播放器周边深度**：字幕设置（内嵌/外挂切换 + 样式）、音轨选择、DLNA 投屏、多内核与第三方硬解接入——对照 FongMi 的字幕面板 560 行 / 音轨面板 500 行 / DLNA 882 行
+- [x] M1 **播放器周边深度**：~~字幕设置~~（[SUBTITLE-DESIGN.md](player/SUBTITLE-DESIGN.md) 已实施：外挂字幕双管线 + 轨道面板 + 样式系统）· ~~DLNA 投屏~~（[DLNA-CAST-DESIGN.md](player/DLNA-CAST-DESIGN.md) 已实施）· ~~多内核与第三方硬解接入~~（[BRIDGE-KERNEL-DESIGN.md](player/BRIDGE-KERNEL-DESIGN.md) IJK 桥接已实施）
+  - [ ] **音轨选择面板仍未做**（全仓仅 `isAudioTrack` 纯音频流判定，无多音轨切换 UI）——M1 唯一剩余项
 - [ ] M2 **源兼容面**：把 TVBox 标准 JSON 源（type=3 系）纳入一等公民，与 T4 / drpy2 / drpy3 / py 并列；**前置**：先补 `docs/SOURCE-COMPAT.md` 的兼容矩阵（新坑先补表再修）
 
 ## 持续性事项（不设阶段，随手维护）
