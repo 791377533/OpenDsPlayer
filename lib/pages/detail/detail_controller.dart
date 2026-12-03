@@ -225,8 +225,10 @@ class DetailController extends GetxController {
   final currentPlayResult = Rxn<T4PlayResult>();
   final qualityIndex = 0.obs;
 
-  /// 播放顺序：正序/倒序（选集面板与 playPrev/playNext/自动连播共用，
-  /// 翻的是整个播放序列而非仅列表显示——原来倒序只翻 UI，播放仍按原顺序走）
+  /// 选集面板「显示」顺序：正序/倒序，仅影响选集列表的排版。
+  /// 播放方向恒按集号由小到大：playPrev / playNext / 自动连播 / 预取下一集
+  /// 一律走原始索引序列，不随显示倒序翻转（2026-12-01 用户拍板：倒序下
+  /// 播完第 9 集应接第 10 集，而不是第 8 集）。
   final orderReversed = false.obs;
 
   /// 循环模式：播完停止/顺序播放/列表循环/单集循环（控制栏循环按钮切换）
@@ -361,6 +363,9 @@ class DetailController extends GetxController {
   // 跳过片头/片尾（秒）：片记忆 > 全局默认 > 0
   int _headSkip = 0;
   int _tailSkip = 0;
+  // 最后一次「显式标记」时间戳（WebDAV 跨设备合并片头/片尾记忆用）
+  int _headSkipAt = 0;
+  int _tailSkipAt = 0;
 
   /// 跳过片头（秒），播放视图进度条区段用
   int get headSkip => _headSkip;
@@ -558,6 +563,8 @@ class DetailController extends GetxController {
   void _loadSkipMemory(Map<String, dynamic>? history) {
     _headSkip = history?['headSkip'] as int? ?? Pref.skipHeadSeconds;
     _tailSkip = history?['tailSkip'] as int? ?? Pref.skipTailSeconds;
+    _headSkipAt = history?['headSkipAt'] as int? ?? 0;
+    _tailSkipAt = history?['tailSkipAt'] as int? ?? 0;
   }
 
   /// 合并列表全量拉取（docs/t4/MERGE-LIST-DESIGN.md §二）：ac=list 循环翻页
@@ -2258,12 +2265,15 @@ class DetailController extends GetxController {
     unawaited(_handlePlayStall(_playSeq, 'init.error'));
   }
 
-  /// 当前线路按播放顺序排列的集数索引（倒序时整条序列翻转）
+  /// 当前线路「播放序列」：恒为原始索引 0..n-1（集号由小到大）。
+  /// 选集面板的正/倒序只翻显示，不翻播放方向——否则倒序下「下一集」与
+  /// 自动连播都会倒着走（播完第 9 集接着播第 8 集）。
+  /// 自动连播、下一集/上一集按钮、列表循环、预取下一集、上下滑切集
+  /// 全部经由本方法与 _seqNeighbor，改这里即全链路生效。
   List<int> playSequence() {
     if (lines.isEmpty) return const [];
-    final seq = List<int>.generate(
+    return List<int>.generate(
         lines[lineIndex.value].episodes.length, (i) => i);
-    return orderReversed.value ? seq.reversed.toList() : seq;
   }
 
   /// 播放序列中当前集的相邻集；越界返回 null
@@ -2389,15 +2399,16 @@ class DetailController extends GetxController {
     SmartDialog.showToast('播放模式：${mode.title}');
   }
 
-  /// 选集面板正/倒序切换（翻播放序列，播放方向同步）
+  /// 选集面板正/倒序切换（仅翻显示；播放方向恒按集号由小到大）
   void toggleOrder() {
     orderReversed.value = !orderReversed.value;
-    SmartDialog.showToast(orderReversed.value ? '已切为倒序播放' : '已切为正序播放');
+    SmartDialog.showToast(
+        orderReversed.value ? '已切为倒序显示（播放仍按正序）' : '已切为正序显示');
   }
 
   /// 抖音式上下滑切集（竖屏全屏手势，规则按模式分派）：
   /// 单集循环 → 上下滑都重播当前集（重走解析/嗅探链路）；
-  /// 其余模式 → 上滑=下一集、下滑=上一集（按播放序列，尊重倒序）
+  /// 其余模式 → 上滑=下一集、下滑=上一集（恒按集号由小到大）
   void swipeSwitchEpisode({required bool up}) {
     if (repeatMode.value == PlayRepeatMode.oneLoop) {
       SmartDialog.showToast('单集循环，重新播放本集');
@@ -2458,7 +2469,9 @@ class DetailController extends GetxController {
       positionSeconds: seconds ?? plPlayer?.position.value ?? 0,
       durationSeconds: plPlayer?.duration.value,
       headSkip: _headSkip,
+      headSkipAt: _headSkipAt,
       tailSkip: _tailSkip,
+      tailSkipAt: _tailSkipAt,
       mergeVodId: _currentMergeVodId,
       mergeTid: _mergeMode ? _mergeTid : null,
       mergeCategoryName: _mergeMode ? _mergeCategoryName : null,
@@ -2576,6 +2589,9 @@ class DetailController extends GetxController {
     final oldTail = _tailSkip;
     _headSkip = head;
     _tailSkip = tail;
+    final markAt = DateTime.now().millisecondsSinceEpoch;
+    _headSkipAt = markAt;
+    _tailSkipAt = markAt;
     _record(); // 立即写回历史记录（含 headSkip/tailSkip 字段）
     SmartDialog.showToast('已保存本片跳过设置');
     // 片头立即生效：当前仍在片头内则 seek 过去
@@ -2584,6 +2600,32 @@ class DetailController extends GetxController {
     }
     if (_tailSkip > oldTail) {
       SmartDialog.showToast('片尾将在结束前 $_tailSkip 秒自动跳过');
+    }
+  }
+
+  /// 控制栏「片头 / 片尾」快捷记忆（2026-12-01 用户需求）：
+  /// 点一次按当前播放位置写入本片历史，再点一次按新位置覆盖更新。
+  /// 片头传当前秒数，片尾传「总时长 − 当前秒数」（保持既有 tailSkip 语义）。
+  Future<void> markSkip(bool head, int seconds) async {
+    if (seconds < 0) return;
+    if (head) {
+      _headSkip = seconds;
+      _headSkipAt = DateTime.now().millisecondsSinceEpoch;
+      _record();
+      SmartDialog.showToast(
+        seconds > 0 ? '片头已记为 ${seconds}s，再点可更新' : '片头标记已清除',
+      );
+      // 仍在片头区间内立即跳到新记位点
+      if ((player?.position.value ?? 0) < _headSkip + 5) {
+        await player?.seekTo(Duration(seconds: _headSkip));
+      }
+    } else {
+      _tailSkip = seconds;
+      _tailSkipAt = DateTime.now().millisecondsSinceEpoch;
+      _record();
+      SmartDialog.showToast(
+        seconds > 0 ? '片尾已记为结束前 ${seconds}s，再点可更新' : '片尾标记已清除',
+      );
     }
   }
 
@@ -2807,16 +2849,15 @@ class DetailController extends GetxController {
       playEpisode(lineIndex.value, prev);
       return;
     }
-    // 跨线路回退（仅正序语义；倒序下首集就是序列尾，不再跨线）
-    if (!orderReversed.value && lineIndex.value > 0) {
+    // 跨线路回退：播放恒按集号由小到大，第 1 集再往前回到上一条线路末集
+    if (lineIndex.value > 0) {
       final prevLine = lineIndex.value - 1;
       if (lines[prevLine].episodes.isNotEmpty) {
         playEpisode(prevLine, lines[prevLine].episodes.length - 1);
         return;
       }
     }
-    SmartDialog.showToast(
-        orderReversed.value ? '已经是最后一集了' : '已经是第一集了');
+    SmartDialog.showToast('已经是第一集了');
   }
 
   void playNext() {
@@ -2825,8 +2866,7 @@ class DetailController extends GetxController {
       playEpisode(lineIndex.value, next);
       return;
     }
-    SmartDialog.showToast(
-        orderReversed.value ? '已经是第一集了' : '已经是最后一集了');
+    SmartDialog.showToast('已经是最后一集了');
   }
 
   @override

@@ -57,6 +57,20 @@ android {
                 // 本体仅保留 frb Dart 层（零 native 体积）。桌面 Windows 不走
                 // 此剔除，fjs.dll 由 cargokit 正常编入 exe 目录。
                 "**/libfjs.so",
+                // 只交付 64 位包：强制剔除所有非 arm64-v8a 的 jniLibs。
+                // 仅靠 defaultConfig.ndk.abiFilters 未能拦住依赖项 AAR 自带的
+                // librtmp-jni.so / libmediakitandroidhelper.so（实测仍在 APK 内），
+                // 这里按目录整段排除。
+                "lib/armeabi-v7a/**",
+                "lib/x86/**",
+                "lib/x86_64/**",
+                "lib/mips/**",
+                "lib/mips64/**",
+                "**/armeabi-v7a/**",
+                "**/x86/**",
+                "**/x86_64/**",
+                "**/mips/**",
+                "**/mips64/**",
             )
         }
     }
@@ -68,10 +82,10 @@ android {
     }
 
     defaultConfig {
-        // 身份 = 1.0.0 后继版（open）：包名与已发布的 1.0.0 一致，配合
-        // v1.0.0 同款 debug keystore 签名 ⇒ 老用户可直接覆盖安装升级、数据保留。
+        // 2026-12-01 用户需求：手机包名改为 com.dsplayer.ds_playes，
+        // 与原版并存安装（旧数据不迁移）。签名仍用 debug keystore 保持一致。
         // namespace 保持 com.dsplayer.ds_player 不动（Kotlin 目录/插件桥同包名）。
-        applicationId = "com.dsplayer.ds_player"
+        applicationId = "com.dsplayer.ds_playes"
         // minSdk/targetSdk 显式钉死，不随 Flutter SDK 漂移（flutter.minSdkVersion=24）
         minSdk = 24
         // targetSdk 28：为「端内执行插件」（app 数据目录 dlopen/exec 下载的二进制/脚本引擎）
@@ -88,6 +102,8 @@ android {
         versionName = flutter.versionName
         // 资源语言限定（docs/infra/APK-SIZE-20MB.md §4.3 微优化）
         resourceConfigurations += setOf("zh", "en")
+        // 只打 64 位：用户要求单 arm64-v8a 包（其他 ABI 的 so 不进包）
+        ndk { abiFilters.add("arm64-v8a") }
     }
 
     buildTypes {

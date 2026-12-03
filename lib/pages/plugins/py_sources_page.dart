@@ -867,11 +867,24 @@ class _PySourcesPageState extends State<PySourcesPage>
                 )
               : local.isEmpty
                   ? _empty(cs, '目录 ${PySourceStore.localDirPath} 下暂无 .py 文件')
-                  : ListView.builder(
+                  : ReorderableListView.builder(
+                      // 本地源手动排序：长按卡片拖动；搜索态禁拖（索引对应全量表）
+                      buildDefaultDragHandles: false,
                       padding: EdgeInsets.fromLTRB(
                           12, 4, 12, 32 + MediaQuery.paddingOf(context).bottom),
                       itemCount: local.length,
-                      itemBuilder: (context, i) => _localTile(cs, local[i]),
+                      onReorderItem: (oldIndex, newIndex) {
+                        if (_searchLocal.isNotEmpty) return;
+                        SiteController.to
+                            .reorderPyLocalSites(oldIndex, newIndex);
+                        setState(() {});
+                      },
+                      itemBuilder: (context, i) => _localTile(
+                        cs,
+                        local[i],
+                        key: ValueKey(local[i].key),
+                        reorderIndex: _searchLocal.isEmpty ? i : null,
+                      ),
                     ),
         ),
       ],
@@ -989,7 +1002,8 @@ class _PySourcesPageState extends State<PySourcesPage>
     );
   }
 
-  Widget _localTile(ColorScheme cs, T4Site site) {
+  Widget _localTile(ColorScheme cs, T4Site site,
+      {Key? key, int? reorderIndex}) {
     final selected = _selLocal.contains(site.key);
     // 失效检测：sdcard 上源文件已被删除（sync 设计为不自动清理条目，
     // 防暂时移走误删）→ 卡片置灰 + 标记 + 仅保留删除，便于手动清理。
@@ -997,6 +1011,7 @@ class _PySourcesPageState extends State<PySourcesPage>
     // 不回落 existsSync——首帧逐条 stat sdcard 会掉帧，扫描完成会 setState 重算。
     final lost = PySourceStore.isLocalSourcePresent(site.key) == false;
     return Card(
+      key: key,
       margin: const EdgeInsets.only(bottom: 6),
       color: lost ? cs.onSurfaceVariant.withValues(alpha: 0.08) : null,
       child: ListTile(
@@ -1060,6 +1075,14 @@ class _PySourcesPageState extends State<PySourcesPage>
                 : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (reorderIndex != null)
+                    ReorderableDragStartListener(
+                      index: reorderIndex,
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 4),
+                        child: Icon(Icons.drag_handle, size: 18),
+                      ),
+                    ),
                   IconButton(
                     tooltip: '编辑',
                     icon: const Icon(Icons.edit_outlined, size: 17),

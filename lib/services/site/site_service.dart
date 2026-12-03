@@ -1209,6 +1209,44 @@ class SiteController extends GetxController {
     _rebuildSites();
   }
 
+  /// 本地源手动排序：只调整 sites 中 py-local 段的相对位置，其他源不动。
+  /// 顺序随已有 'sites' 快照持久化（_persistSites），重启/扫描后保持。
+  /// onReorderItem 的 newIndex 已扣除被拖项，直接按「移除后」的锚点插入。
+  void reorderPyLocalSites(int oldIndex, int newIndex) {
+    int localCount() {
+      var n = 0;
+      for (final s in sites) {
+        if (s.sourceType == 'py-local') n++;
+      }
+      return n;
+    }
+
+    if (oldIndex < 0 || oldIndex >= localCount()) return;
+    var from = -1;
+    var seen = 0;
+    for (var i = 0; i < sites.length; i++) {
+      if (sites[i].sourceType != 'py-local') continue;
+      if (seen == oldIndex) {
+        from = i;
+        break;
+      }
+      seen++;
+    }
+    if (from < 0) return;
+    final item = sites.removeAt(from);
+    final anchors = <int>[];
+    for (var i = 0; i < sites.length; i++) {
+      if (sites[i].sourceType == 'py-local') anchors.add(i);
+    }
+    final to = newIndex >= anchors.length
+        ? (anchors.isEmpty ? sites.length : anchors.last + 1)
+        : anchors[newIndex];
+    sites.insert(to.clamp(0, sites.length), item);
+    _persistSites();
+    // ignore: invalid_use_of_protected_member
+    sites.refresh();
+  }
+
   /// 拖拽排序（顺序仅影响展示）
   void reorderProfiles(int oldIndex, int newIndex) {
     if (newIndex > oldIndex) newIndex--;

@@ -55,6 +55,7 @@ class ExoVideoView extends StatefulWidget {
        headSkip = config.headSkip,
        tailSkip = config.tailSkip,
        onEditSkip = config.onEditSkip,
+      onMarkSkip = config.onMarkSkip,
        onSpeedChanged = config.onSpeedChanged,
        onEnterPip = config.onEnterPip,
        danmuWidget = config.danmuWidget,
@@ -99,6 +100,9 @@ class ExoVideoView extends StatefulWidget {
 
   /// 「更多」菜单：跳过片头/片尾设置
   final VoidCallback? onEditSkip;
+
+  /// 控制栏片头/片尾快捷记忆回调（head=true 记片头，false 记片尾）
+  final void Function(bool head, int seconds)? onMarkSkip;
 
   /// 倍速变更收口（宿主层倍速记忆）
   final ValueChanged<double>? onSpeedChanged;
@@ -265,6 +269,7 @@ class _ExoVideoViewState extends State<ExoVideoView> {
           headSkip: widget.headSkip,
           tailSkip: widget.tailSkip,
           onEditSkip: widget.onEditSkip,
+          onMarkSkip: widget.onMarkSkip,
           onSpeedChanged: widget.onSpeedChanged,
           onEnterPip: widget.onEnterPip,
           danmuWidget: widget.danmuWidget,
@@ -486,6 +491,7 @@ class _ExoVideoViewState extends State<ExoVideoView> {
                       onSpeedChanged: widget.onSpeedChanged,
                       headSkip: widget.headSkip,
                       tailSkip: widget.tailSkip,
+                      onMarkSkip: widget.onMarkSkip,
                       onEnterPip: widget.onEnterPip,
                       danmuWidget: widget.danmuWidget,
                       sheets: widget.sheets,

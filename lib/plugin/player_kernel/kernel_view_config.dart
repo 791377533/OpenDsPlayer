@@ -30,6 +30,9 @@ class KernelViewConfig {
     this.headSkip = 0,
     this.tailSkip = 0,
     this.onEditSkip,
+    /// 控制栏「片头 / 片尾」快捷记忆：head=true 记片头（当前秒数），
+    /// head=false 记片尾（剩余秒数）。宿主写当前片历史并立即生效。
+    this.onMarkSkip,
     this.onSpeedChanged,
     this.onEnterPip,
     this.danmuWidget,
@@ -100,6 +103,7 @@ class KernelViewConfig {
   final int headSkip;
   final int tailSkip;
   final VoidCallback? onEditSkip;
+  final void Function(bool head, int seconds)? onMarkSkip;
   final ValueChanged<double>? onSpeedChanged;
   final VoidCallback? onEnterPip;
   final Widget? danmuWidget;

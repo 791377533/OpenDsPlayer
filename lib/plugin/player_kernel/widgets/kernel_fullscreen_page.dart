@@ -36,6 +36,7 @@ class KernelFullscreenPage extends StatelessWidget {
     this.headSkip = 0,
     this.tailSkip = 0,
     this.onEditSkip,
+    this.onMarkSkip,
     this.onSpeedChanged,
     this.onEnterPip,
     this.danmuWidget,
@@ -76,6 +77,7 @@ class KernelFullscreenPage extends StatelessWidget {
   final int headSkip;
   final int tailSkip;
   final VoidCallback? onEditSkip;
+  final void Function(bool head, int seconds)? onMarkSkip;
   final ValueChanged<double>? onSpeedChanged;
   final VoidCallback? onEnterPip;
   final Widget? danmuWidget;
@@ -139,6 +141,7 @@ class KernelFullscreenPage extends StatelessWidget {
         headSkip: headSkip,
         tailSkip: tailSkip,
         onEditSkip: onEditSkip,
+        onMarkSkip: onMarkSkip,
         onSpeedChanged: onSpeedChanged,
         onEnterPip: onEnterPip,
         danmuWidget: danmuWidget,

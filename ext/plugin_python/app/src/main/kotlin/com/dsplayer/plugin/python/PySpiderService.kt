@@ -62,6 +62,9 @@ class PySpiderService : Service() {
             "com.dsplayer.ds_player.pro",
             "com.dsplayer.ds_player.pro.debug",
             "com.dsplayer.ds_player.debug",
+            // 2026-12-01 定制包名（追更收藏版）
+            "com.dsplayer.ds_playes",
+            "com.dsplayer.ds_playes.debug",
         )
     }
 

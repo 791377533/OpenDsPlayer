@@ -554,6 +554,24 @@ abstract final class SettingBoxKey {
   static const String pyEngineConcurrency = 'pyEngineConcurrency';
   /// qjs 引擎源并发上限（搜索/检测 qjs 桶/引擎池容量共用；0 视为 1 串行）
   static const String qjsEngineConcurrency = 'qjsEngineConcurrency';
+
+  // ===== WebDAV 收藏同步（手机 / 电脑共用同一份远端快照）=====
+  /// 服务器根地址，如 https://dav.jianguoyun.com/dav/
+  static const String webdavUrl = 'webdavUrl';
+  static const String webdavUser = 'webdavUser';
+  static const String webdavPassword = 'webdavPassword';
+
+  /// 远端相对路径（相对 webdavUrl），默认 dsplayer/favorites.json
+  static const String webdavPath = 'webdavPath';
+
+  /// 打开收藏页时自动同步一次（默认关）
+  static const String webdavAutoSync = 'webdavAutoSync';
+
+  /// 上次同步成功后的完整快照 JSON（三路合并的 base，用于传播删除）
+  static const String webdavBaseSnapshot = 'webdavBaseSnapshot';
+
+  /// 上次同步成功时间（毫秒）
+  static const String webdavLastSyncAt = 'webdavLastSyncAt';
 }
 
 abstract final class LocalCacheKey {

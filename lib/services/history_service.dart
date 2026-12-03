@@ -102,14 +102,26 @@ class FavoriteService extends GetxService {
     _load();
     return count;
   }
+
+  /// WebDAV 同步：用合并后的整份快照覆盖本地收藏（含「删除」传播）。
+  /// 必须先 await clear() 再写：hive_ce 的 clear 先清文件再清 keystore，
+  /// 不 await 会把未清的内存旧条目整箱搬回（收藏清空实锤根因）。
+  /// 写完后重拍 L1 备份，防崩溃恢复把同步前的旧快照复活。
+  Future<int> replaceAll(Map<String, dynamic> snapshot) async {
+    await GStorage.favorite.clear();
+    if (snapshot.isNotEmpty) await GStorage.favorite.putAll(snapshot);
+    BoxBackups.favorite.save();
+    _load();
+    return snapshot.length;
+  }
 }
 
 /// 历史：box key = siteKey:vodId（同键覆盖），含线路/集数/进度。
 /// 条目上限 500（LRU 按 time 驱逐最旧，超出即删且不墓碑——用户重看会重新
 /// record 进来），防 Hive box 无限膨胀（docs/infra/CODE-AUDIT-2026-09-21.md §四.9）
 class HistoryService extends GetxService {
-  /// 历史条目上限（超出按 time 升序驱逐最旧）
-  static const int _maxEntries = 500;
+  /// 历史条目上限（超出按 time 升序驱逐最旧）；WebDAV 同步裁剪同此口径
+  static const int maxEntries = 500;
 
   /// 崩溃兜底备份节流间隔（record 每 5 秒一次，全量快照按 60s 节流；
   /// 退后台另有无条件拍点，见 main.dart AppLifecycleListener）
@@ -162,7 +174,9 @@ class HistoryService extends GetxService {
     required int positionSeconds,
     int? durationSeconds,
     int? headSkip,
+    int? headSkipAt,
     int? tailSkip,
+    int? tailSkipAt,
     double? readerScrollRatio,
     int? readerPage,
     String? mergeVodId,
@@ -191,7 +205,11 @@ class HistoryService extends GetxService {
       'position': positionSeconds,
       'duration': durationSeconds ?? 0,
       'headSkip': headSkip ?? existing?['headSkip'],
+      // 片头/片尾「最后一次显式标记」时间戳：跨设备同步按它取值，
+      // 清除标记（值变 0）也能传播；播放中每 5 秒 record 沿用旧值不刷新
+      'headSkipAt': headSkipAt ?? existing?['headSkipAt'],
       'tailSkip': tailSkip ?? existing?['tailSkip'],
+      'tailSkipAt': tailSkipAt ?? existing?['tailSkipAt'],
       // 阅读进度（docs/reader/READER-DESIGN.md §3.5）：旧记录缺字段按 null 存，
       // 读取侧 ?? 0 兼容；不显式传时沿用已有记忆防翻页抖动抹掉进度
       'readerScrollRatio':
@@ -226,7 +244,7 @@ class HistoryService extends GetxService {
   /// 驱逐条目**不加墓碑**——墓碑语义是「用户删除不写回」，LRU 驱逐后用户
   /// 重新观看应重新记入历史
   void _evictOverflow() {
-    final overflow = GStorage.history.length - _maxEntries;
+    final overflow = GStorage.history.length - maxEntries;
     if (overflow <= 0) return;
     // 必须经 .value 读取（同 sortedEntries：MapMixin 成员不经 Obx 依赖拦截）
     // ignore: invalid_use_of_protected_member
@@ -292,5 +310,29 @@ class HistoryService extends GetxService {
     _load();
     HistoryBackup.save(); // 批量导入是大变更，立即拍快照
     return count;
+  }
+
+  /// WebDAV 同步：用合并后的整份快照覆盖本地历史（含删除传播）。
+  /// 「看到哪一集 / 片头片尾记忆」都存在历史里，必须与收藏一起同步才会
+  /// 在手机与电脑之间一致。按 time 降序裁剪到 [maxEntries]，返回值即实际
+  /// 落盘快照，供同步层写回远端与记录水位，避免两端条数不一致来回抖动。
+  /// 不走 clear()：那是「用户主动清空」语义（全量墓碑 + 作废备份），会
+  /// 拦住正在播放影片的 record 写回。
+  Future<Map<String, dynamic>> replaceAll(
+    Map<String, dynamic> snapshot,
+  ) async {
+    int timeOf(dynamic v) =>
+        v is Map ? ((v['time'] as num?)?.toInt() ?? 0) : 0;
+    final entries = snapshot.entries.toList()
+      ..sort((a, b) => timeOf(b.value).compareTo(timeOf(a.value)));
+    final trimmed = <String, dynamic>{
+      for (final e in entries.take(maxEntries)) e.key: e.value,
+    };
+    await GStorage.history.clear();
+    if (trimmed.isNotEmpty) await GStorage.history.putAll(trimmed);
+    _removedTombstones.clear();
+    _load();
+    HistoryBackup.save();
+    return trimmed;
   }
 }

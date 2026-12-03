@@ -30,7 +30,7 @@
          已知代价：**release 包的 adb 自动化不再可用**（安全优先；debug 包
          用明文注册，开发/验收流程不受影响）。MCP 控制面不受影响（走进程内
          通道，不经广播）。-->
-    <!-- 权限名按 applicationId 派生：release = com.dsplayer.ds_player
+    <!-- 权限名按 applicationId 派生：release = com.dsplayer.ds_playes
          .permission.DEBUG_BUS；debug 用明文注册不声明本权限。
          **勿改成固定字面量**——debug/release 同签名不同包名，声明同名
          signature 权限会让第二个包 INSTALL_FAILED_DUPLICATE_PERMISSION

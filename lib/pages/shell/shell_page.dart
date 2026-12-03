@@ -17,6 +17,7 @@ import 'package:ds_player/services/py_plugin/py_worker_client.dart';
 import 'package:ds_player/utils/app_background.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:ds_player/utils/theme_utils.dart';
+import 'package:ds_player/pages/favorite/favorite_page.dart';
 import 'package:ds_player/pages/home/home_controller.dart';
 import 'package:ds_player/pages/agent/agent_pane.dart';
 import 'package:ds_player/pages/home/home_page.dart';
@@ -224,6 +225,7 @@ class ShellController extends GetxController {
     if (showSearchTab.value) 'nav.search',
     if (showAgentTab.value) 'nav.agent',
     if (showLabTab.value) 'nav.lab',
+    'nav.favorite',
     'nav.profile',
   ];
 
@@ -239,6 +241,9 @@ class ShellController extends GetxController {
   int get searchTabIndex => tabIndexOf('nav.search');
   int get agentTabIndex => tabIndexOf('nav.agent');
   int get labTabIndex => tabIndexOf('nav.lab');
+
+  /// 收藏 tab（「我的」左边常驻）。
+  int get favoriteTabIndex => tabIndexOf('nav.favorite');
 
   /// 「我的」动态下标（末位）。=navCount-1：恒等式，组合枚举安全
   int get profileTabIndex => navCount - 1;
@@ -257,6 +262,7 @@ class ShellController extends GetxController {
     if (showSearchTab.value) 'nav.search',
     if (showAgentTab.value) 'nav.agent',
     if (showLabTab.value) 'nav.lab',
+    'nav.favorite',
     'nav.profile',
   ];
 
@@ -565,6 +571,7 @@ class _ShellPageState extends State<ShellPage> {
     if (_shell.showSearchTab.value) const SearchPage(),
     if (_shell.showAgentTab.value) const AgentPane(),
     if (_shell.showLabTab.value) const LabPage(),
+    const FavoritePage(),
     const ProfilePage(),
   ];
 
@@ -873,6 +880,11 @@ class _ShellPageState extends State<ShellPage> {
         selectedIcon: _selectedPill(_navIcon(Icons.science, dy: 0.5)),
         label: '实验室',
       ),
+      'nav.favorite' => NavigationDestination(
+        icon: const Icon(Icons.favorite_outline),
+        selectedIcon: _selectedPill(const Icon(Icons.favorite)),
+        label: '收藏',
+      ),
       'nav.profile' => NavigationDestination(
         icon: const Icon(Icons.person_outline),
         selectedIcon: _selectedPill(const Icon(Icons.person)),
@@ -965,6 +977,7 @@ class _ShellPageState extends State<ShellPage> {
       'nav.search' => const Icon(Icons.search_outlined, size: 22),
       'nav.agent' => const Icon(Icons.auto_awesome_outlined, size: 22),
       'nav.lab' => const Icon(Icons.science_outlined, size: 22),
+      'nav.favorite' => const Icon(Icons.favorite_outline, size: 22),
       'nav.profile' => const Icon(Icons.person_outline, size: 22),
       _ => const Icon(Icons.tab_outlined, size: 22),
     };
@@ -979,6 +992,8 @@ class _ShellPageState extends State<ShellPage> {
     'nav.search' => '搜索',
     'nav.agent' => 'AI 助手',
     'nav.lab' => '实验室',
+    'nav.favorite' => '收藏',
+    'nav.profile' => '我的',
     _ => () {
       final c = _shell.customTabById(id.substring('nav.custom.'.length));
       return c?.label ?? '标签页';
@@ -1017,8 +1032,9 @@ class _ShellPageState extends State<ShellPage> {
       (Icons.auto_awesome_outlined, Icons.auto_awesome, 'AI', 'nav.agent'),
     if (_shell.showLabTab.value)
       (Icons.science_outlined, Icons.science, '实验室', 'nav.lab'),
-    (Icons.person_outline, Icons.person, '我的', 'nav.profile'),
+    // 与手机底栏一致：收藏在「我的」左边（用户原始要求跨端统一）
     (Icons.favorite_outline, Icons.favorite, '收藏', 'nav.favorite'),
+    (Icons.person_outline, Icons.person, '我的', 'nav.profile'),
     (Icons.history_outlined, Icons.history, '历史', 'nav.history'),
     (Icons.settings_outlined, Icons.settings, '设置', 'nav.settings'),
   ];
@@ -1046,6 +1062,7 @@ class _ShellPageState extends State<ShellPage> {
       'nav.search' => _shell.showSearchTab.value ? _shell.searchTabIndex : null,
       'nav.agent' => _shell.showAgentTab.value ? _shell.agentTabIndex : null,
       'nav.lab' => _shell.showLabTab.value ? _shell.labTabIndex : null,
+      'nav.favorite' => _shell.favoriteTabIndex,
       'nav.profile' => _shell.profileTabIndex,
       _ => null,
     };

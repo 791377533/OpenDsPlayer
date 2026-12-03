@@ -1,5 +1,10 @@
+import 'dart:async' show unawaited;
+
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
+import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
+import 'package:ds_player/services/follow_update_service.dart';
+import 'package:ds_player/services/webdav_sync_service.dart';
 import 'package:ds_player/pages/common/scope_args.dart';
 import 'package:ds_player/common/widgets/states.dart';
 import 'package:ds_player/common/widgets/vod_card.dart'
@@ -23,8 +28,12 @@ class FavoritePage extends StatefulWidget {
   State<FavoritePage> createState() => _FavoritePageState();
 }
 
-class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
+class _FavoritePageState extends State<FavoritePage>
+    with ScopeArgsMixin, WidgetsBindingObserver {
   final FavoriteService service = Get.find<FavoriteService>();
+  final FollowUpdateService follow = Get.find<FollowUpdateService>();
+  final WebDavSyncService webdav = Get.find<WebDavSyncService>();
+  Worker? _shellWorker;
 
   @override
   String get scopeFullRoute => Routes.favorite;
@@ -33,11 +42,195 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
   void initState() {
     super.initState();
     parseScopeArgs();
+    WidgetsBinding.instance.addObserver(this);
+    // 每次进入收藏页都跑一轮追更检测（打开即检测）；已开启自动同步且
+    // 已配置 WebDAV 时顺带静默同步一次（失败不打扰用户）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _runCheck();
+      _autoSyncOnce();
+    });
+    // 收藏作为常驻 tab 不会重新 initState：切回该 tab 时同样检测 + 同步。
+    if (Get.isRegistered<ShellController>()) {
+      final shell = Get.find<ShellController>();
+      _shellWorker = ever(shell.index, (i) {
+        if (mounted && i == shell.favoriteTabIndex) {
+          _runCheck();
+          _autoSyncOnce();
+        }
+      });
+    }
     UiActions.bindScope('fav', {
       'fav.layout': _pickLayout,
       'fav.view_all': viewAll,
       'fav.clear': _confirmClear,
+      'fav.check_updates': () => unawaited(_runCheck()),
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _shellWorker?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) _runCheck();
+  }
+
+  Future<void> _runCheck({bool force = false}) =>
+      follow.checkAll(force: force);
+
+  /// 自动同步：仅在设置里开启且已配置时执行，失败静默（手动按钮可重试）
+  Future<void> _autoSyncOnce() async {
+    if (!Pref.webdavAutoSync || !webdav.configured || webdav.syncing.value) {
+      return;
+    }
+    try {
+      await webdav.sync();
+      if (mounted) unawaited(_runCheck(force: true));
+    } catch (_) {
+      // 静默：自动同步失败不弹 toast，避免每次打开收藏都被打扰
+    }
+  }
+
+  /// 点击「WebDAV 同步」：未配置先弹设置，已配置直接双向同步
+  Future<void> _doSync() async {
+    if (webdav.syncing.value) return;
+    if (!webdav.configured) {
+      await _showWebDavConfig();
+      return;
+    }
+    try {
+      final result = await webdav.sync();
+      SmartDialog.showToast(result.summary);
+      await _runCheck(force: true);
+    } on FormatException catch (e) {
+      SmartDialog.showToast('同步失败：${e.message}');
+    } catch (e) {
+      SmartDialog.showToast('同步失败：$e');
+    }
+  }
+
+  /// WebDAV 配置对话框：手机和电脑填同一地址 / 账号 / 远端文件名即可互通。
+  /// 长按同步按钮可再次打开修改；「清除配置」会同时清掉同步水位。
+  Future<void> _showWebDavConfig() async {
+    final urlC = TextEditingController(text: Pref.webdavUrl);
+    final userC = TextEditingController(text: Pref.webdavUser);
+    final passC = TextEditingController(text: Pref.webdavPassword);
+    final pathC = TextEditingController(
+      text: Pref.webdavPath.trim().isEmpty
+          ? WebDavSyncService.defaultPath
+          : Pref.webdavPath,
+    );
+    var auto = Pref.webdavAutoSync;
+    final last = webdav.lastSyncAt;
+    final lastText =
+        last == null ? '' : last.toString().substring(0, 16);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: const Text('WebDAV 同步设置'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: urlC,
+                  decoration: const InputDecoration(
+                    labelText: '服务器地址',
+                    hintText: 'https://dav.jianguoyun.com/dav/',
+                  ),
+                ),
+                TextField(
+                  controller: userC,
+                  decoration: const InputDecoration(labelText: '账号'),
+                ),
+                TextField(
+                  controller: passC,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: '密码 / 应用专用密码',
+                  ),
+                ),
+                TextField(
+                  controller: pathC,
+                  decoration: const InputDecoration(
+                    labelText: '远端文件名',
+                    hintText: WebDavSyncService.defaultPath,
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    '打开收藏时自动同步',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  value: auto,
+                  onChanged: (v) => setState(() => auto = v),
+                ),
+                Text(
+                  last == null
+                      ? '手机和电脑填同一份配置，点同步即可双向合并收藏（新增/删除都会同步）。'
+                      : '上次同步：$lastText\n两端填同一份配置，点同步即可双向合并收藏。',
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (webdav.configured)
+              TextButton(
+                onPressed: () {
+                  webdav.clearConfig();
+                  Navigator.pop(ctx, false);
+                  SmartDialog.showToast('已清除 WebDAV 配置');
+                },
+                child: const Text('清除配置'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('保存并同步'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    // dispose 后不能再读 text，先取值
+    final url = urlC.text.trim();
+    final user = userC.text.trim();
+    final pass = passC.text;
+    final path = pathC.text.trim();
+    urlC.dispose();
+    userC.dispose();
+    passC.dispose();
+    pathC.dispose();
+
+    if (saved != true) {
+      // 「清除配置」后 Obx 不依赖 configured，需要手动重建刷新图标
+      if (mounted) setState(() {});
+      return;
+    }
+    Pref.webdavUrl = url;
+    Pref.webdavUser = user;
+    Pref.webdavPassword = pass;
+    Pref.webdavPath = path;
+    Pref.webdavAutoSync = auto;
+    if (mounted) setState(() {});
+    if (url.isEmpty || user.isEmpty) {
+      SmartDialog.showToast('请填写服务器地址和账号');
+      return;
+    }
+    await _doSync();
   }
 
   /// 清空全部收藏（确认框 → service.clear）
@@ -55,6 +248,112 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
   /// 页内布局 Rx：Obx 消费依赖读取，切布局自动重建（不再 forceAppUpdate）
   final Rx<VodCardLayout> _layout = vodCardLayoutFromPref(Pref.favCardLayout)
       .obs;
+
+  /// 追更角标布局（2026-12-01 用户实截二次修正）：
+  /// - 「新 N 集」只在新集数 > 0 时显示，放卡片**右上角**，蓝字白底；
+  /// - 「当前源可播至 N 集 / 看到第 N 集」放卡片**图片下方右侧**
+  ///   （外层 Column 的独立一行），不再叠在图片上遮住原卡文字；
+  /// - 有更新时卡片本体仍换主色底 + 描边，与无更新项区分。
+  Widget _decorateFollowCard(
+    BuildContext context,
+    Widget card,
+    FollowInfo? info, {
+    required bool isGrid,
+  }) {
+    if (info == null) return card;
+    final cs = Theme.of(context).colorScheme;
+    final updated = info.hasUpdate;
+    final playableLabel =
+        info.playable > 0 ? '当前源可播至 ${info.playable} 集' : null;
+    // 0 也要显示：用户明确要看到「看到哪一集」，未观看即第 0 集。
+    final watchedLabel = '看到第 ${info.watched} 集';
+    final newLabel = updated ? '新 ${info.newCount} 集' : null;
+
+    Widget metaTag(String text) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: updated ? cs.primary.withValues(alpha: 0.92) : Colors.black54,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10,
+              height: 1.2,
+              color: updated ? cs.onPrimary : Colors.white,
+            ),
+          ),
+        );
+
+    final decoratedCard = DecoratedBox(
+      decoration: BoxDecoration(
+        color: updated ? cs.primaryContainer.withValues(alpha: 0.55) : null,
+        borderRadius: BorderRadius.circular(14),
+        border: updated ? Border.all(color: cs.primary, width: 2) : null,
+      ),
+      child: Stack(
+        children: [
+          card,
+          if (newLabel != null)
+            Positioned(
+              top: 6,
+              right: 6,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    boxShadow: const [
+                      BoxShadow(color: Color(0x33000000), blurRadius: 4),
+                    ],
+                  ),
+                  child: Text(
+                    newLabel,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1677FF),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    // 竖排右对齐，窄网格卡片下不互相挤压/省略
+    final meta = Padding(
+      padding: const EdgeInsets.only(top: 3, right: 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (playableLabel != null) metaTag(playableLabel),
+          const SizedBox(height: 2),
+          metaTag(watchedLabel),
+        ],
+      ),
+    );
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+      child: Column(
+        // 网格卡片内部用 Expanded 撑满单元，外层必须用 max + 有界高度，
+        // 否则 mainAxisSize.min 给松散约束 ⇒ 图片 Expanded 塌成 0（实截）
+        mainAxisSize: isGrid ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (isGrid) Expanded(child: decoratedCard) else decoratedCard,
+          meta,
+        ],
+      ),
+    );
+  }
 
   Future<void> _pickLayout() async {
     final picked = await showVodLayoutPicker<VodCardLayout>(
@@ -74,6 +373,45 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
         title: Text(scopeFiltered ? '我的收藏 · $scopeLabel' : '我的收藏'),
         bottom: scopeBar(context),
         actions: [
+          Obx(() => TextButton(
+                onPressed: follow.checking.value
+                    ? null
+                    : () => unawaited(_runCheck(force: true)),
+                child: Text(
+                  follow.checking.value ? '检测中' : '点击更新',
+                  style: const TextStyle(
+                    color: Color(0xFFE53935),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              )),
+          // WebDAV 同步：点一下双向同步（未配置则弹设置），长按改设置
+          GestureDetector(
+            onLongPress: () => unawaited(_showWebDavConfig()),
+            child: Obx(
+              () => IconButton(
+                tooltip: webdav.configured
+                    ? 'WebDAV 同步（长按修改设置）'
+                    : 'WebDAV 同步设置',
+                icon: webdav.syncing.value
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        webdav.configured
+                            ? Icons.cloud_outlined
+                            : Icons.cloud_off_outlined,
+                        size: 20,
+                      ),
+                onPressed: webdav.syncing.value
+                    ? null
+                    : () => unawaited(_doSync()),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: '布局',
             icon: const Icon(Icons.grid_view_outlined, size: 20),
@@ -103,15 +441,22 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
           // 必须经 .value 读取：RxMap 的 entries/isNotEmpty 等 MapMixin 成员
           // 不经 value getter 拦截，Obx 不注册依赖——删除后 refresh() 无人
           // 接收，列表不刷新（「删两次才生效」实锤根因）
-          // ignore: invalid_use_of_protected_member
+          // 有更新（当前源可播 > 看到）置顶，再按待看集数降序，最后按收藏时间。
           final entries = filterByScope(
             // ignore: invalid_use_of_protected_member
-            service.favorites.value.entries.toList()..sort(
-              (a, b) => ((b.value['time'] as int?) ?? 0).compareTo(
-                (a.value['time'] as int?) ?? 0,
-              ),
-            ),
-          );
+            service.favorites.value.entries.toList(),
+          )..sort((a, b) {
+            final ia = follow.info(a.key);
+            final ib = follow.info(b.key);
+            final ua = (ia?.hasUpdate ?? false) ? 1 : 0;
+            final ub = (ib?.hasUpdate ?? false) ? 1 : 0;
+            if (ua != ub) return ub - ua;
+            final na = ia?.newCount ?? 0;
+            final nb = ib?.newCount ?? 0;
+            if (na != nb) return nb - na;
+            return ((b.value['time'] as int?) ?? 0)
+                .compareTo((a.value['time'] as int?) ?? 0);
+          });
           if (entries.isEmpty) {
             // 过滤态空态差异化（§五）：范围内无收藏是预期行为，小说/漫画源
             // 的收藏走书架体系，追加引导文案
@@ -160,7 +505,7 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
                 ' · ${time.month}/${time.day}';
             // 长按删除（与历史页统一）：走卡片内建通道（OK 长按/触摸长按
             // 同源，2026-10-07 焦点审计——外层裸 GD 的长按遥控不可达）
-            return isGrid
+            final card = isGrid
                 ? vodGridCardOf(
                     layout,
                     vod,
@@ -175,6 +520,12 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
                     subtitle: subtitle,
                     onLongPress: () => service.remove(entryKey),
                   );
+            return _decorateFollowCard(
+              context,
+              card,
+              follow.info(entryKey),
+              isGrid: isGrid,
+            );
           }
 
           return isGrid

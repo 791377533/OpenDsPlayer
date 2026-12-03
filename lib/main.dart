@@ -18,6 +18,8 @@ import 'package:ds_player/router/app_pages.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:ds_player/services/automation/debug_automation.dart';
 import 'package:ds_player/services/history_service.dart';
+import 'package:ds_player/services/follow_update_service.dart';
+import 'package:ds_player/services/webdav_sync_service.dart';
 import 'package:ds_player/services/media/image_cache.dart';
 import 'package:ds_player/services/music/local_music_service.dart';
 import 'package:ds_player/services/music/music_controller.dart';
@@ -373,6 +375,8 @@ Future<void> _bootstrap() async {
     ..put(SiteController())
     ..put(FavoriteService())
     ..put(HistoryService())
+    ..put(FollowUpdateService())
+    ..put(WebDavSyncService())
     ..put(NovelDownloadService())
     ..put(ParseManager())
     ..put(PyIncomingService()) // 外部「用 DsPlayer 打开」py 文件的接收端

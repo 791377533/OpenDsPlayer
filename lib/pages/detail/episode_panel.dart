@@ -40,9 +40,9 @@ class EpisodeGrid extends StatefulWidget {
   final int? currentLine;
   final ValueChanged<int>? onLineChanged;
 
-  /// 播放顺序（宿主 controller 持有）：翻的是整个播放序列，
-  /// playPrev/playNext/自动连播同步方向——仅翻本列表显示会导致
-  /// 「列表倒了、播放还是原顺序」
+  /// 选集列表「显示」顺序（宿主 controller 持有）：仅翻本列表排版，
+  /// 不影响播放方向。playPrev / playNext / 自动连播恒按集号由小到大，
+  /// 列表倒了播放仍递增（2026-12-01 用户拍板）。
   final bool orderReversed;
   final VoidCallback? onToggleOrder;
 
@@ -98,7 +98,7 @@ Widget episodeToolbar(
       else
         const Spacer(),
       IconButton(
-        tooltip: orderReversed ? '切回正序' : '切为倒序',
+        tooltip: orderReversed ? '切回正序显示' : '切为倒序显示',
         padding: btnPadding,
         constraints: btnConstraints,
         icon: Icon(

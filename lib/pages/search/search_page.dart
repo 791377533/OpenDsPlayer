@@ -1137,15 +1137,22 @@ class TagChipFlow extends StatelessWidget {
       children: [
         for (final kw in tags)
           dsFocus
-              ? GestureDetector(
-                  // TV 焦点态下保留触摸长按（横屏手机调试模式删历史）
-                  onLongPress: onLongPress == null
+              // DsFocusable 只处理键盘 OK/方向键，不带鼠标点击语义；
+              // 桌面端词区 dsFocus=true，原来鼠标点历史词完全没反应。
+              // 键盘走 onActivate，鼠标/触摸走内层 InkWell，两条通道都触发 onTap。
+              ? DsFocusable(
+                  borderRadius: 8,
+                  showBadge: false,
+                  onActivate: () => onTap(kw),
+                  onLongPressActivate: onLongPress == null
                       ? null
                       : () => onLongPress!(kw),
-                  child: DsFocusable(
-                    borderRadius: 8,
-                    showBadge: false,
-                    onActivate: () => onTap(kw),
+                  child: InkWell(
+                    onTap: () => onTap(kw),
+                    onLongPress: onLongPress == null
+                        ? null
+                        : () => onLongPress!(kw),
+                    borderRadius: BorderRadius.circular(8),
                     child: _chip(context, kw),
                   ),
                 )

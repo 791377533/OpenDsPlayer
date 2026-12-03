@@ -57,6 +57,7 @@ class KernelControlLayer extends StatefulWidget {
     this.onSpeedChanged,
     this.headSkip = 0,
     this.tailSkip = 0,
+    this.onMarkSkip,
     this.onEnterPip,
     this.danmuWidget,
     this.sheets,
@@ -101,6 +102,7 @@ class KernelControlLayer extends StatefulWidget {
   final ValueChanged<double>? onSpeedChanged;
   final int headSkip;
   final int tailSkip;
+  final void Function(bool head, int seconds)? onMarkSkip;
   final VoidCallback? onEnterPip;
 
   /// 弹幕层（非 null = 有弹幕源，顶栏弹幕三钮受此门控）
@@ -129,6 +131,10 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
   /// 却操作到播放器）。
   final FocusNode _tvFocus = FocusNode(debugLabel: 'tvPlayerKeys');
 
+  /// 片头/片尾快捷标记的即时显示值（点击改文案、长按清零）
+  final RxInt _markHeadSec = RxInt(0);
+  final RxInt _markTailSec = RxInt(0);
+
   /// 宿主身份快照：本实例构建时 kernel 是否已处于全屏态（内嵌实例恒
   /// false；全屏页实例恒 true——push 前触发器已置位）。isFullScreen 是
   /// kernel 级共享 Rx，内嵌/全屏两实例都监听得到，不能用它们区分身份。
@@ -156,6 +162,16 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
   /// OSD 显示的目标位置（秒）：commitSeek 会清预览值，OSD 需独立持有
   /// 落点数字——否则松手瞬间文本读空显示 00:00（真机实锤）
   int _osdTargetSec = 0;
+
+  /// 片头/片尾标记：宿主写历史，本层即时更新按钮文案；传 0 = 长按清除。
+  void _onMarkSkip(bool head, int seconds) {
+    widget.onMarkSkip?.call(head, seconds);
+    if (head) {
+      _markHeadSec.value = seconds;
+    } else {
+      _markTailSec.value = seconds;
+    }
+  }
 
   void _showSeekOsd() {
     if (!mounted) return;
@@ -194,6 +210,8 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
   @override
   void initState() {
     super.initState();
+    _markHeadSec.value = widget.headSkip;
+    _markTailSec.value = widget.tailSkip;
     _bindActions();
     // 进全屏时确保键位层持焦（autofocus 是竞争请求，可能输给页面其它
     // 焦点——遥控键位全靠本层持焦，必须兜底）；**退全屏必须释放 OK 长按
@@ -615,6 +633,11 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
                               repeatLabel: widget.repeatLabel,
                               onCycleRepeat: widget.onCycleRepeat,
                               onSpeedChanged: widget.onSpeedChanged,
+                              headSkip: widget.headSkip,
+                              tailSkip: widget.tailSkip,
+                              headSkipRx: _markHeadSec,
+                              tailSkipRx: _markTailSec,
+                              onMarkSkip: _onMarkSkip,
                               showParserButton: widget.showParserButton,
                               onParserTap: widget.onParserTap,
                               onKernelPick: widget.onKernelPick,

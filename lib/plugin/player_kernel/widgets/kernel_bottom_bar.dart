@@ -13,7 +13,7 @@ import 'package:ds_player/plugin/player_kernel/widgets/kernel_progress_bar.dart'
     show KernelTimeLabel;
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
-import 'package:get/get.dart' show Obx;
+import 'package:get/get.dart' show Obx, RxInt;
 import 'package:material_ui/material_ui.dart';
 
 /// 统一底栏（P5 视觉规格按 docs/player/control-bar-mockup.html 渲染值，
@@ -57,6 +57,11 @@ class KernelBottomBar extends StatelessWidget {
     this.repeatLabel,
     this.onCycleRepeat,
     this.onSpeedChanged,
+    this.headSkip = 0,
+    this.tailSkip = 0,
+    this.headSkipRx,
+    this.tailSkipRx,
+    this.onMarkSkip,
     this.showParserButton = false,
     this.onParserTap,
     this.onKernelPick,
@@ -91,6 +96,19 @@ class KernelBottomBar extends StatelessWidget {
   /// 倍速变更收口（宿主层倍速记忆）
   final ValueChanged<double>? onSpeedChanged;
 
+  /// 当前片已记的片头秒数 / 片尾剩余秒数（仅用于按钮提示）
+  final int headSkip;
+  final int tailSkip;
+
+  /// 快捷记忆后的实时值：点击后按钮文案立刻变为记住的时间，
+  /// 长按清零恢复「片头 / 片尾」。
+  final RxInt? headSkipRx;
+  final RxInt? tailSkipRx;
+
+  /// 片头/片尾快捷记忆：点一次按当前播放位置记录，再点一次按新位置更新。
+  /// 片头传当前秒数；片尾传「总时长 - 当前秒数」（与既有 skip tail 语义一致）。
+  final void Function(bool head, int seconds)? onMarkSkip;
+
   final bool showParserButton;
   final VoidCallback? onParserTap;
 
@@ -118,6 +136,8 @@ class KernelBottomBar extends StatelessWidget {
         onCycleRepeat != null && repeatIcon != null && scene == PlayerScene.vod;
     final showParser =
         showParserButton && onParserTap != null && scene == PlayerScene.vod;
+    final showSkipMarks =
+        onMarkSkip != null && scene == PlayerScene.vod;
     // 画面比例沿用 MPV 既有空间条件
     final showFit = caps.videoFit &&
         (isFullScreen || kernel.isDesktopPip || maxWidth >= 500);
@@ -152,6 +172,9 @@ class KernelBottomBar extends StatelessWidget {
                   scene == PlayerScene.live ? '下一台' : '下一集'),
         ),
       ],
+      // 用户要求：片头/片尾紧跟「下一集」
+      if (showSkipMarks) _headMarkBtn(),
+      if (showSkipMarks) _tailMarkBtn(),
     ];
 
     // 倍速电视恒显（对齐 MPV「假电视」形态：Exo/IJK 真电视 duration=0
@@ -206,6 +229,59 @@ class KernelBottomBar extends StatelessWidget {
           ),
         ],
       );
+
+  /// 秒数转 mm:ss（按钮空间有限，超过 1 小时显示 h:mm:ss）
+  String _markText(int seconds) {
+    if (seconds < 3600) {
+      return '${(seconds ~/ 60).toString().padLeft(2, '0')}:'
+          '${(seconds % 60).toString().padLeft(2, '0')}';
+    }
+    return '${seconds ~/ 3600}:'
+        '${((seconds % 3600) ~/ 60).toString().padLeft(2, '0')}:'
+        '${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// 「片头」：点击把当前秒数记为片头；再点按新位置覆盖；
+  /// 长按清零标记并恢复「片头」文案。
+  Widget _headMarkBtn() => Obx(() {
+        final marked = headSkipRx?.value ?? headSkip;
+        return _BarBtn(
+          tooltip: marked > 0
+              ? '片头 ${_markText(marked)}（点击更新 / 长按清除）'
+              : '片头（点击记录当前时间）',
+          onTap: () {
+            final s = kernel.position.value;
+            if (s <= 0) return;
+            onMarkSkip?.call(true, s);
+          },
+          onLongPress: marked > 0 ? () => onMarkSkip?.call(true, 0) : null,
+          child: Text(
+            marked > 0 ? _markText(marked) : '片头',
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+        );
+      });
+
+  /// 「片尾」：点击把「总时长 − 当前秒数」记为片尾提前量；再点覆盖；
+  /// 长按清零标记并恢复「片尾」文案。
+  Widget _tailMarkBtn() => Obx(() {
+        final marked = tailSkipRx?.value ?? tailSkip;
+        return _BarBtn(
+          tooltip: marked > 0
+              ? '片尾 ${_markText(marked)}（点击更新 / 长按清除）'
+              : '片尾（点击记录当前时间）',
+          onTap: () {
+            final remain = kernel.duration.value - kernel.position.value;
+            if (remain <= 0) return;
+            onMarkSkip?.call(false, remain);
+          },
+          onLongPress: marked > 0 ? () => onMarkSkip?.call(false, 0) : null,
+          child: Text(
+            marked > 0 ? _markText(marked) : '片尾',
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+        );
+      });
 
   Widget _episodeBtn() => _BarBtn(
         tooltip: '选集',
@@ -590,12 +666,14 @@ class _BarBtn extends StatelessWidget {
     required this.child,
     this.tooltip,
     this.onTap,
+    this.onLongPress,
     this.onSecondaryTap,
   });
 
   final Widget child;
   final String? tooltip;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onSecondaryTap;
 
   @override
@@ -611,6 +689,7 @@ class _BarBtn extends StatelessWidget {
         splashColor: Colors.white.withValues(alpha: 0.12),
         highlightColor: Colors.white.withValues(alpha: 0.12),
         onTap: onTap,
+        onLongPress: onLongPress,
         onSecondaryTap: onSecondaryTap,
         child: Container(
           height: 36,

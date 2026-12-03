@@ -228,6 +228,52 @@ abstract final class Pref {
   static void setFavCardLayout(String v) =>
       _setting.put(SettingBoxKey.favCardLayout, v);
 
+  // ===== WebDAV 收藏同步 =====
+  /// 服务器根地址（空 = 未配置）
+  static String get webdavUrl =>
+      _setting.get(SettingBoxKey.webdavUrl, defaultValue: '');
+
+  static set webdavUrl(String v) =>
+      _setting.put(SettingBoxKey.webdavUrl, v);
+
+  static String get webdavUser =>
+      _setting.get(SettingBoxKey.webdavUser, defaultValue: '');
+
+  static set webdavUser(String v) =>
+      _setting.put(SettingBoxKey.webdavUser, v);
+
+  static String get webdavPassword =>
+      _setting.get(SettingBoxKey.webdavPassword, defaultValue: '');
+
+  static set webdavPassword(String v) =>
+      _setting.put(SettingBoxKey.webdavPassword, v);
+
+  /// 远端相对路径；空串由服务层回落到默认 dsplayer/favorites.json
+  static String get webdavPath =>
+      _setting.get(SettingBoxKey.webdavPath, defaultValue: '');
+
+  static set webdavPath(String v) =>
+      _setting.put(SettingBoxKey.webdavPath, v);
+
+  static bool get webdavAutoSync =>
+      _setting.get(SettingBoxKey.webdavAutoSync, defaultValue: false);
+
+  static set webdavAutoSync(bool v) =>
+      _setting.put(SettingBoxKey.webdavAutoSync, v);
+
+  /// 上次同步成功后的完整收藏快照 JSON（三路合并 base）
+  static String get webdavBaseSnapshot =>
+      _setting.get(SettingBoxKey.webdavBaseSnapshot, defaultValue: '');
+
+  static set webdavBaseSnapshot(String v) =>
+      _setting.put(SettingBoxKey.webdavBaseSnapshot, v);
+
+  static int get webdavLastSyncAt =>
+      _setting.get(SettingBoxKey.webdavLastSyncAt, defaultValue: 0);
+
+  static set webdavLastSyncAt(int v) =>
+      _setting.put(SettingBoxKey.webdavLastSyncAt, v);
+
   /// 书架布局（与点播/收藏同款 7 种，独立记忆）
   static String get shelfCardLayout =>
       _setting.get(SettingBoxKey.shelfCardLayout, defaultValue: 'grid');

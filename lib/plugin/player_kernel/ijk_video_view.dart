@@ -48,6 +48,7 @@ class IjkVideoView extends StatefulWidget {
        headSkip = config.headSkip,
        tailSkip = config.tailSkip,
        onEditSkip = config.onEditSkip,
+       onMarkSkip = config.onMarkSkip,
        onSpeedChanged = config.onSpeedChanged,
        onEnterPip = config.onEnterPip,
        danmuWidget = config.danmuWidget,
@@ -89,6 +90,7 @@ class IjkVideoView extends StatefulWidget {
   final int headSkip;
   final int tailSkip;
   final VoidCallback? onEditSkip;
+  final void Function(bool head, int seconds)? onMarkSkip;
   final ValueChanged<double>? onSpeedChanged;
   final VoidCallback? onEnterPip;
   final Widget? danmuWidget;
@@ -200,6 +202,7 @@ class _IjkVideoViewState extends State<IjkVideoView> {
           headSkip: widget.headSkip,
           tailSkip: widget.tailSkip,
           onEditSkip: widget.onEditSkip,
+          onMarkSkip: widget.onMarkSkip,
           onSpeedChanged: widget.onSpeedChanged,
           onEnterPip: widget.onEnterPip,
           danmuWidget: widget.danmuWidget,
@@ -378,6 +381,7 @@ class _IjkVideoViewState extends State<IjkVideoView> {
                       onSpeedChanged: widget.onSpeedChanged,
                       headSkip: widget.headSkip,
                       tailSkip: widget.tailSkip,
+                      onMarkSkip: widget.onMarkSkip,
                       onEnterPip: widget.onEnterPip,
                       danmuWidget: widget.danmuWidget,
                       sheets: widget.sheets,
