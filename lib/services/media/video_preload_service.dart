@@ -26,15 +26,16 @@ abstract final class VideoPreloadService {
   /// 缓存根目录。单测未跑 main() 时 tmpDirPath 未初始化，落系统临时目录。
   static String get cacheRoot {
     try {
-      return '${tmpDirPath}${Platform.pathSeparator}video_preload';
-    } on LateInitializationError {
+      return '$tmpDirPath${Platform.pathSeparator}video_preload';
+    } catch (_) {
+      // 单测/工具直入 main() 未初始化 tmpDirPath：落系统临时目录
       return '${Directory.systemTemp.path}${Platform.pathSeparator}'
           'video_preload_test';
     }
   }
 
   static File _file(String name) =>
-      File('${cacheRoot}${Platform.pathSeparator}$name');
+      File('$cacheRoot${Platform.pathSeparator}$name');
 
   /// 缓存键：URL + 小写排序后的请求头（防盗链头不同视为不同资源）。
   static String cacheKey(String url, Map<String, String> headers) {
@@ -101,7 +102,7 @@ abstract final class VideoPreloadService {
 
   /// 已缓存字节数（只计 .bin，元信息忽略）。
   static int cacheSizeBytes() {
-    final dir = Directory(cacheRoot());
+    final dir = Directory(cacheRoot);
     if (!dir.existsSync()) return 0;
     var total = 0;
     for (final entity in dir.listSync()) {
@@ -114,7 +115,7 @@ abstract final class VideoPreloadService {
 
   /// 清空短剧预载缓存，返回释放字节数。在飞下载无法取消，落盘会被拦截。
   static int clearCache() {
-    final dir = Directory(cacheRoot());
+    final dir = Directory(cacheRoot);
     if (!dir.existsSync()) return 0;
     var freed = 0;
     for (final entity in dir.listSync()) {
@@ -178,10 +179,10 @@ abstract final class VideoPreloadService {
       if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
         return false;
       }
-      final req = client.openUrl('GET', uri)
+      final req = await client.openUrl('GET', uri)
         ..followRedirects = true
         ..maxRedirects = 5;
-      headers.forEach((k, v) => req.headers.set(k, v));
+      headers.forEach(req.headers.set);
       final resp = await req.close().timeout(const Duration(seconds: 30));
       if (isPlaylistUrl(url) && resp.statusCode == 200) {
         final text = await utf8.decoder.bind(resp).join();
@@ -222,10 +223,10 @@ abstract final class VideoPreloadService {
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return false;
     }
-    final req = client.openUrl('GET', uri)
+    final req = await client.openUrl('GET', uri)
       ..followRedirects = true
       ..maxRedirects = 5;
-    headers.forEach((k, v) => req.headers.set(k, v));
+    headers.forEach(req.headers.set);
     final resp = await req.close().timeout(const Duration(seconds: 30));
     return _saveResponse(resp: resp, key: key, maxBytes: maxBytes);
   }
@@ -240,7 +241,7 @@ abstract final class VideoPreloadService {
       await resp.drain<Object?>();
       return false;
     }
-    final dir = Directory(cacheRoot())..createSync(recursive: true);
+    Directory(cacheRoot).createSync(recursive: true);
     final part = _file('$key.part');
     final sink = part.openWrite();
     var total = 0;
@@ -277,7 +278,7 @@ abstract final class VideoPreloadService {
 
   /// 总量超过预算时按最旧优先淘汰（当前预载文件刚写过，不会被淘汰）。
   static void _evict(int maxBytes) {
-    final dir = Directory(cacheRoot());
+    final dir = Directory(cacheRoot);
     if (!dir.existsSync()) return;
     final files = dir
         .listSync()
@@ -407,10 +408,10 @@ abstract final class VideoPreloadService {
     }
     final client = HttpClient()..idleTimeout = const Duration(seconds: 60);
     try {
-      final rq = client.openUrl('GET', uri)
+      final rq = await client.openUrl('GET', uri)
         ..followRedirects = true
         ..maxRedirects = 5;
-      headers.forEach((k, v) => rq.headers.set(k, v));
+      headers.forEach(rq.headers.set);
       final clientRange = req.headers.value(HttpHeaders.rangeHeader);
       if (clientRange != null) {
         rq.headers.set(HttpHeaders.rangeHeader, clientRange);
