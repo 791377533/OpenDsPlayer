@@ -1,0 +1,8 @@
+{
+  "name": "DsPlayer IJK 内核（HGTV so）",
+  "kind": "ijk-kernel",
+  "pluginVersion": "1.0.3-hgtv",
+  "component": "ijk",
+  "componentVersion": "0.0.17-hgtv-blankyn",
+  "installMode": "apk"
+}

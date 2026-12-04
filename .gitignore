@@ -71,6 +71,7 @@ android/build/
 ext/plugin_mpv/**/build/
 ext/plugin_qjs/**/build/
 ext/plugin_ijk/**/build/
+ext/plugin_ijk_hgtv/**/build/
 packages/**/.dart_tool/
 
 # 本地测试配置（含 pwd，勿入库）
