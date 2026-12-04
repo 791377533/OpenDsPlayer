@@ -19,5 +19,37 @@ void main() {
     test('未选集只显示剧名', () {
       expect(formatPlayerTitle('沉默的真相', -1), '沉默的真相');
     });
+
+    test('多季资源按当前播放线路的季名改写前缀', () {
+      const name = '西游问道第九季';
+      expect(
+        formatPlayerTitle(name, 56, lineName: '第十一季 超清'),
+        '西游问道第十一季 · 第57集',
+      );
+      expect(
+        formatPlayerTitle(name, 56, lineName: '第一季 超清'),
+        '西游问道第一季 · 第57集',
+      );
+      // 线路名没有季标记（如画质/全季连播）时不能瞎改源剧名。
+      expect(
+        formatPlayerTitle(name, 56, lineName: '全季连播 2596集'),
+        '西游问道第九季 · 第57集',
+      );
+      expect(
+        formatPlayerTitle(name, 56, lineName: '高清'),
+        '西游问道第九季 · 第57集',
+      );
+    });
+
+    test('线路季名兼容阿拉伯数字、省略「第」与 HTML 高亮', () {
+      expect(
+        formatPlayerTitle('西游问道', 0, lineName: '第11季'),
+        '西游问道第11季 · 第1集',
+      );
+      expect(
+        formatPlayerTitle('西游问道第九季', 0, lineName: '<em>十一季</em> 超清'),
+        '西游问道第十一季 · 第1集',
+      );
+    });
   });
 }

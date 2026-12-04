@@ -31,10 +31,42 @@ String stripNameHtml(String s) => _decodeEntities(s.replaceAll(_tagRe, ''));
 
 /// 播放器控制层标题：「剧名 · 第N集」，N 为选集序号（从 1 起，与源侧
 /// 集名写法无关）。index < 0 时只出剧名（未选集/详情页未就绪）。
-String formatPlayerTitle(String rawName, int index) {
-  final name = stripNameHtml(rawName);
+///
+/// 多季资源（如「西游问道第九季」详情里挂「第十一季 超清」线路）必须按
+/// **当前播放线路**的季名改写标题前缀，否则顶栏会显示第九季、实际播的却是
+/// 第十一季。[lineName] 只取其中的「第N季」片段，画质后缀（超清/蓝光等）不进
+/// 标题；线路不含季信息时保留源剧名。
+String formatPlayerTitle(String rawName, int index, {String? lineName}) {
+  final name = _titleNameForLine(rawName, lineName);
   if (index < 0) return name;
   return '$name · 第${index + 1}集';
+}
+
+/// 线路名里的季标记（中文/阿拉伯数字均可，允许省略「第」）。
+final RegExp _seasonTokenRe = RegExp(r'(第?[零〇一二三四五六七八九十百千万两\d]+季)');
+
+/// 剧名结尾的季标记（用于剥掉源详情页固定的季，再换上当前线路的季）。
+final RegExp _trailingSeasonRe =
+    RegExp(r'第?[零〇一二三四五六七八九十百千万两\d]+季\s*$');
+
+/// 用当前播放线路的季名覆盖剧名末尾的旧季名。
+///
+/// 例：`西游问道第九季` + `第十一季 超清` → `西游问道第十一季`；
+/// `西游问道` + `第11季` → `西游问道第11季`；线路无季标记时原样返回。
+String _titleNameForLine(String rawName, String? lineName) {
+  final name = stripNameHtml(rawName).trim();
+  if (lineName == null || lineName.trim().isEmpty) return name;
+
+  final match = _seasonTokenRe.firstMatch(stripNameHtml(lineName));
+  if (match == null) return name;
+
+  var season = match.group(1)!.trim();
+  // 源线路常写「十一季 超清」；补「第」保持顶栏口径统一。
+  if (!season.startsWith('第')) season = '第$season';
+
+  final base = name.replaceFirst(_trailingSeasonRe, '').trim();
+  if (base.isEmpty) return season;
+  return '$base$season';
 }
 
 // ===== 弹幕接口匹配用的标题清洗（2026-09-21，参考 danmu_api 接入文档 §4.2）=====

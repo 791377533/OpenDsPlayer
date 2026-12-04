@@ -1062,9 +1062,19 @@ class DetailController extends GetxController {
   }
 
   /// 播放控制层标题：剧名 · 第N集（第N集按选集序号，与源侧集名写法无关）。
-  /// 内部读 Rx，控制层顶栏在 Obx 中调用闭包即可随切集实时更新。
-  String get playerDisplayTitle =>
-      formatPlayerTitle(vod.vodName, episodeIndex.value);
+  /// 内部读 Rx，控制层顶栏在 Obx 中调用闭包即可随切集/切线路实时更新。
+  /// 多季资源读**播放线路**（lineIndex，非查看线路 previewLine）的季名，避免
+  /// 源详情固定剧名（如「第九季」）与实际播放线路（如「第十一季」）不一致。
+  String get playerDisplayTitle {
+    final line = lineIndex.value;
+    final lineName =
+        line >= 0 && line < lines.length ? lines[line].name : null;
+    return formatPlayerTitle(
+      vod.vodName,
+      episodeIndex.value,
+      lineName: lineName,
+    );
+  }
 
   /// 武装首帧 watchdog：捕获当轮代际号，触发前二次校验（§5.2-5）
   void _armFirstFrameWatch() {
