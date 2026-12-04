@@ -43,14 +43,19 @@ object PluginTrust {
     /**
      * 允许加载的插件签名证书 SHA-256（小写 hex，无冒号）。
      *
-     * 两个值都不是秘密：release 证书就是本 APK 自己的证书，debug 证书是
+     * 这些值都不是秘密：release 证书就是本 APK 自己的证书，debug 证书是
      * 开发机的 debug keystore。放在 dex 里不带出新的可攻击面。
+     *
+     * 历史 debug 证书保留是为了让旧插件包继续可用；新增证书必须与 CI 注入的
+     * `ANDROID_DEBUG_KEYSTORE_B64` 指纹一致，否则插件会被误判 FOREIGN。
      */
     private val PINNED = setOf(
         // 自用 release 签名
         "7b31df3df540095926a0888d424aa4853566d92fc3c6fe241582920bdc1ef0c7",
-        // 插件/调试签名（本机 ~/.android/debug.keystore）
+        // 旧调试签名（历史插件包兼容）
         "342f445d72d45c2b00796a6a4f2ca77eb42297495121c6bf44b61f8228f7b7f3",
+        // 当前调试签名：本机 ~/.android/debug.keystore，CI 从 Secret 注入同一份
+        "51de33dc1158903bea43f7df2ba24f25f1f6e3c33ac3fa5e2322eac354570a0d",
     )
 
     /**

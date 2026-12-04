@@ -80,6 +80,12 @@ jobs:
           if [ -z "$ks_sha" ]; then echo "::error::无法读取 keystore 指纹"; exit 1; fi
           echo "KS_SHA256=$ks_sha" >> "$GITHUB_ENV"
           echo "注入 keystore SHA-256: $ks_sha"
+          # 信任集守卫：签名变了却忘改 PluginTrust/PySpiderService，插件会在真机
+          # 被判 FOREIGN（2026-12-04 HGTV IJK 插件加载失败根因）。
+          grep -qi "$ks_sha" android/app/src/main/kotlin/com/dsplayer/ds_player/PluginTrust.kt \
+            || { echo "::error::当前 keystore 指纹未加入 PluginTrust.PINNED"; exit 1; }
+          grep -qi "$ks_sha" ext/plugin_python/app/src/main/kotlin/com/dsplayer/plugin/python/PySpiderService.kt \
+            || { echo "::error::当前 keystore 指纹未加入 PySpiderService.TRUSTED_CERTS"; exit 1; }
 
       - name: 解析版本
         id: ver

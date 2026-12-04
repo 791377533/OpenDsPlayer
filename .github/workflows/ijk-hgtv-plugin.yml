@@ -52,6 +52,12 @@ jobs:
           mkdir -p ~/.android "${XDG_CONFIG_HOME:-$HOME/.config}/.android"
           printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
           printf '%s' "$KEYSTORE_B64" | base64 -d > "${XDG_CONFIG_HOME:-$HOME/.config}/.android/debug.keystore"
+          ks_sha="$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null \
+            | grep 'SHA256:' | head -1 | sed 's/.*SHA256: *//' | tr -d ' :' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$ks_sha" ]; then echo "::error::无法读取 keystore 指纹"; exit 1; fi
+          echo "注入 keystore SHA-256: $ks_sha"
+          grep -qi "$ks_sha" android/app/src/main/kotlin/com/dsplayer/ds_player/PluginTrust.kt \
+            || { echo "::error::插件签名未加入 PluginTrust.PINNED，装好也会被拒绝加载"; exit 1; }
 
       - name: 放开 Gradle 离线开关
         run: |

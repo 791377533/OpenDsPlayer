@@ -68,6 +68,14 @@ jobs:
             mkdir -p "$ANDROID_USER_HOME"
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
           fi
+          ks_sha="$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null \
+            | grep 'SHA256:' | head -1 | sed 's/.*SHA256: *//' | tr -d ' :' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$ks_sha" ]; then echo "::error::无法读取 keystore 指纹"; exit 1; fi
+          echo "注入 keystore SHA-256: $ks_sha"
+          grep -qi "$ks_sha" android/app/src/main/kotlin/com/dsplayer/ds_player/PluginTrust.kt \
+            || { echo "::error::当前 keystore 指纹未加入 PluginTrust.PINNED"; exit 1; }
+          grep -qi "$ks_sha" ext/plugin_python/app/src/main/kotlin/com/dsplayer/plugin/python/PySpiderService.kt \
+            || { echo "::error::当前 keystore 指纹未加入 PySpiderService.TRUSTED_CERTS"; exit 1; }
 
       - name: 解析版本
         id: ver

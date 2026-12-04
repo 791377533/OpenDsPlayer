@@ -34,17 +34,19 @@ class PySpiderService : Service() {
          * 允许 bind 本服务的调用方证书（shaded by 2026-10-22 外部报告 §1.7）。
          *
          * 插件由本机 debug keystore 签名（见 build-conventions 的
-         * `signingConfigs.release`），本体 release 用发布 keystore——两个指纹
-         * 都要在集内：release 用户靠第一条，debug 开发与插件市场自建包靠第二条。
+         * `signingConfigs.release`），本体 release 用发布 keystore——所有历史
+         * 指纹都要保留在集内：老插件包靠旧值，当前 CI 产物靠新值。
          *
-         * ⚠️ 与本体侧 `PluginTrust.PINNED` 是**同一对值**，任一侧改动都要同步
+         * ⚠️ 与本体侧 `PluginTrust.PINNED` 是**同一组值**，任一侧改动都要同步
          * （`DsPlayer/test/plugin_trust_pins_test.dart` 有守卫）。
          */
         private val TRUSTED_CERTS = setOf(
             // release（android/app/dsplayer-pro-release.jks）
             "7b31df3df540095926a0888d424aa4853566d92fc3c6fe241582920bdc1ef0c7",
-            // debug（本机 ~/.android/debug.keystore，也是插件包的签名）
+            // 旧 debug（历史插件包兼容）
             "342f445d72d45c2b00796a6a4f2ca77eb42297495121c6bf44b61f8228f7b7f3",
+            // 当前 debug（本机 ~/.android/debug.keystore，CI 从 Secret 注入同一份）
+            "51de33dc1158903bea43f7df2ba24f25f1f6e3c33ac3fa5e2322eac354570a0d",
         )
 
         /**

@@ -18,7 +18,7 @@ configurations.all {
 
 // DsPlayer Open 为 1.0.0 后继版：release 必须与已发布的 1.0.0（v1.0.0，用
 // debug keystore 签名）**同签名**，否则老用户无法覆盖升级。故 release 恒用
-// debug keystore（本地 ~/.android/debug.keystore，指纹 342f445d…f7b3），
+// debug keystore（本地 ~/.android/debug.keystore，当前指纹 51de33dc…0a0d），
 // 不引入独立 release keystore——open 版无授权校验，签名无安全意义，维护
 // 可覆盖升级优先。这样任何构建环境（有没有 key.properties）签名都一致。
 

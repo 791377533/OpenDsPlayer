@@ -17,8 +17,10 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const releaseCert =
       '7b31df3df540095926a0888d424aa4853566d92fc3c6fe241582920bdc1ef0c7';
-  const debugCert =
+  const legacyDebugCert =
       '342f445d72d45c2b00796a6a4f2ca77eb42297495121c6bf44b61f8228f7b7f3';
+  const debugCert =
+      '51de33dc1158903bea43f7df2ba24f25f1f6e3c33ac3fa5e2322eac354570a0d';
 
   /// 原样读取（标识符/类名断言用——小写化会丢掉驼峰）
   String readRaw(String rel) {
@@ -35,8 +37,10 @@ void main() {
         'android/app/src/main/kotlin/com/dsplayer/ds_player/PluginTrust.kt');
     expect(trust.contains(releaseCert), isTrue,
         reason: 'PluginTrust 缺 release 证书（用户插件会被拒绝加载）');
+    expect(trust.contains(legacyDebugCert), isTrue,
+        reason: 'PluginTrust 缺历史 debug 证书（旧插件包会失效）');
     expect(trust.contains(debugCert), isTrue,
-        reason: 'PluginTrust 缺 debug 证书（开发机与市场插件包是这个签名）');
+        reason: 'PluginTrust 缺当前 debug 证书（CI 注入的 keystore 是这个签名）');
   });
 
   test('py 插件服务端的 TRUSTED_CERTS 与本体一致（双向校验的另一半）', () {
@@ -44,8 +48,10 @@ void main() {
         'ext/plugin_python/app/src/main/kotlin/com/dsplayer/plugin/python/PySpiderService.kt');
     expect(svc.contains(releaseCert), isTrue,
         reason: 'release 本体将无法 bind py 插件服务（双向校验缺 release 证书）');
+    expect(svc.contains(legacyDebugCert), isTrue,
+        reason: '历史 debug 本体将无法 bind py 插件服务');
     expect(svc.contains(debugCert), isTrue,
-        reason: 'debug 本体将无法 bind py 插件服务');
+        reason: '当前 debug 本体将无法 bind py 插件服务');
   });
 
   test('所有插件加载路径都过 PluginTrust（防新增旁路）', () {
