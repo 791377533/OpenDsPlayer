@@ -70,6 +70,7 @@ void main() {
                     if (search) 'nav.search',
                     if (agent) 'nav.agent',
                     if (lab) 'nav.lab',
+                    'nav.favorite',
                     'nav.profile',
                   ];
                   expect(ids, order, reason: '底栏渲染序被破坏');
@@ -85,6 +86,7 @@ void main() {
                     if (search) 'nav.search',
                     if (agent) 'nav.agent',
                     if (lab) 'nav.lab',
+                    'nav.favorite',
                     'nav.profile',
                   ], reason: '页面槽位序被破坏 / vod·live 必须恒挂载');
                   expect(slots.length, c.navCount,
@@ -159,7 +161,8 @@ void main() {
     // 但默认不在底栏，两表下标本就不同——2026-10-20）
     expect(idx, c.pageSlotIds.indexOf('nav.lab'),
         reason: 'labTabIndex 必须与 pageSlotIds 中的位置一致');
-    expect(idx, c.profileTabIndex - 1, reason: '实验室紧邻「我的」之前');
+    // 收藏 tab 恒在「我的」左边：实验室与「我的」之间隔着收藏（2026-12-04）
+    expect(idx, c.profileTabIndex - 2, reason: '实验室在收藏之前、「我的」之前两位');
     c.switchTab(idx);
     expect(c.index.value, idx);
     Get.delete<ShellController>();
@@ -187,6 +190,7 @@ void main() {
       'nav.custom.a',
       'nav.custom.b',
       'nav.shelf',
+      'nav.favorite',
       'nav.profile',
     ]);
     // 页面槽位：vod/live 恒挂载（控制器注册依赖）
@@ -197,15 +201,16 @@ void main() {
       'nav.custom.a',
       'nav.custom.b',
       'nav.shelf',
+      'nav.favorite',
       'nav.profile',
     ]);
-    expect(c.navCount, 7);
+    expect(c.navCount, 8);
     expect(c.customTabBaseIndex, 3);
     expect(c.customTabAt(3)?.id, 'a');
     expect(c.customTabAt(4)?.id, 'b');
     expect(c.customTabAt(5), isNull);
     expect(c.shelfTabIndex, 5);
-    expect(c.profileTabIndex, 6);
+    expect(c.profileTabIndex, 7);
     Get.delete<ShellController>();
   });
 
@@ -271,7 +276,7 @@ void main() {
         const CustomTabConfig(id: 'a', label: '一'),
         const CustomTabConfig(id: 'b', label: '二'),
       ]);
-    // 7 项 ≤ capacity 9：全显、无 nav.more、无溢出
+    // 8 项（含常驻收藏）≤ capacity 9：全显、无 nav.more、无溢出
     final (v1, o1) = c.splitBottomNav(9);
     expect(v1, [
       'nav.home',
@@ -280,6 +285,7 @@ void main() {
       'nav.custom.a',
       'nav.custom.b',
       'nav.shelf',
+      'nav.favorite',
       'nav.profile',
     ]);
     expect(o1, isEmpty);
@@ -294,12 +300,12 @@ void main() {
       'nav.more',
       'nav.profile',
     ]);
-    expect(o2, ['nav.custom.b', 'nav.shelf']);
+    expect(o2, ['nav.custom.b', 'nav.shelf', 'nav.favorite']);
 
     // capacity 5 极端：可见锚点 + more + profile 占满，rest 全进溢出
     final (v3, o3) = c.splitBottomNav(5);
     expect(v3, ['nav.home', 'nav.vod', 'nav.live', 'nav.more', 'nav.profile']);
-    expect(o3, ['nav.custom.a', 'nav.custom.b', 'nav.shelf']);
+    expect(o3, ['nav.custom.a', 'nav.custom.b', 'nav.shelf', 'nav.favorite']);
     Get.delete<ShellController>();
 
     // 关闭 vod/live 后锚点只剩 home：pinned 必须只算「当前可见」的锚点，

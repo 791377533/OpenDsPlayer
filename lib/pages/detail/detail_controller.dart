@@ -52,6 +52,7 @@ import 'package:ds_player/services/t4/parse_manager.dart';
 import 'package:ds_player/services/t4/play_resolver.dart';
 import 'package:ds_player/services/web/web_resolvers.dart' show isDashPlayUrl;
 import 'package:ds_player/services/media/idm_downloader.dart';
+import 'package:ds_player/services/media/video_preload_service.dart';
 import 'package:ds_player/services/t4/danmaku_match_service.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/utils/platform_utils.dart';
@@ -655,9 +656,69 @@ class DetailController extends GetxController {
       }
       _prefetched = result;
       _prefetchKey = key;
+      // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集
+      unawaited(_preloadBytes(result));
     } catch (_) {
       // 预取失败静默：真切到该集时走正常解析
     }
+  }
+
+  /// 短剧预载：本集时长在档位内才后台拉下一集字节。
+  /// 下一集时长未知——m3u8 由清单 EXTINF 判定，渐进流用字节预算兜底。
+  Future<void> _preloadBytes(T4PlayResult result) async {
+    if (!Pref.shortDramaPreload) return;
+    if (result.type != PlayType.direct || !result.url.startsWith('http')) return;
+    final limit = Pref.shortDramaPreloadMinutes;
+    if (!VideoPreloadService.shouldPreload(
+      currentSeconds: player?.duration.value ?? 0,
+      limitMinutes: limit,
+    )) {
+      return;
+    }
+    await VideoPreloadService.warm(
+      result.url,
+      result.headers,
+      maxBytes: VideoPreloadService.maxBytesForMinutes(limit),
+      maxSeconds: limit * 60,
+    );
+  }
+
+  /// 命中预载缓存：把播放 URL 换成回环代理（请求头由代理注入播放器不可见），
+  /// 未命中原样返回。rawUrl/rawHeaders 保留，代理异常时宿主仍可直连自愈。
+  Future<T4PlayResult> _usePreloadedResult(T4PlayResult result) async {
+    if (!Pref.shortDramaPreload) return result;
+    if (result.type != PlayType.direct || !result.url.startsWith('http')) {
+      return result;
+    }
+    if (!VideoPreloadService.isReady(result.url, result.headers)) return result;
+    final qualities = <T4Quality>[];
+    for (final q in result.qualities) {
+      if (q.url.startsWith('http') &&
+          VideoPreloadService.isReady(q.url, result.headers)) {
+        qualities.add(T4Quality(
+          name: q.name,
+          url: await VideoPreloadService.playableUrl(q.url, result.headers),
+        ));
+      } else {
+        qualities.add(q);
+      }
+    }
+    return T4PlayResult(
+      type: result.type,
+      url: await VideoPreloadService.playableUrl(result.url, result.headers),
+      qualities: qualities,
+      headers: const {},
+      danmakuUrl: result.danmakuUrl,
+      sniffScript: result.sniffScript,
+      parseExtra: result.parseExtra,
+      parseUrl: result.parseUrl,
+      lrc: result.lrc,
+      pic: result.pic,
+      musicHint: result.musicHint,
+      subs: result.subs,
+      rawUrl: result.rawUrl ?? result.url,
+      rawHeaders: result.rawHeaders ?? result.headers,
+    );
   }
 
   Future<void> playEpisode(
@@ -898,9 +959,11 @@ class DetailController extends GetxController {
         // 视频内容才创建内核（阅读源预判豁免，docs/reader/READER-DESIGN.md §3.6）
         final plPlayer = await ensureLiveKernel(result: result);
         qualityIndex.value = 0;
+        // 命中短剧预载缓存则走本机回环代理读盘；未命中原样直连
+        final effective = await _usePreloadedResult(result);
         await _startPlay(
-          qualityUrlOf(result),
-          result.headers,
+          qualityUrlOf(effective),
+          effective.headers,
           seekSeconds: keepPosition ? plPlayer.position.value : seekSeconds,
         );
         Audit.log('play.start',

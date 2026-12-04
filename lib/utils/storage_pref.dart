@@ -1475,6 +1475,20 @@ abstract final class Pref {
   static bool get preloadNextEpisode =>
       _setting.get(SettingBoxKey.preloadNextEpisode, defaultValue: true);
 
+  /// 短剧预载：把下一集视频字节缓存到本机，切集免缓冲（默认开）
+  static bool get shortDramaPreload =>
+      _setting.get(SettingBoxKey.shortDramaPreload, defaultValue: true);
+
+  static set shortDramaPreload(bool v) =>
+      _setting.put(SettingBoxKey.shortDramaPreload, v);
+
+  /// 短剧预载时长上限（分钟）：当前集时长不超档位才预载，默认 15
+  static int get shortDramaPreloadMinutes =>
+      _setting.get(SettingBoxKey.shortDramaPreloadMinutes, defaultValue: 15);
+
+  static set shortDramaPreloadMinutes(int v) =>
+      _setting.put(SettingBoxKey.shortDramaPreloadMinutes, v);
+
   /// 刷剧模式入口总开关（docs/ui/BINGE-WATCH-DESIGN.md §3.5），默认开
   static bool get bingeEnabled =>
       _setting.get(SettingBoxKey.bingeEnabled, defaultValue: true);

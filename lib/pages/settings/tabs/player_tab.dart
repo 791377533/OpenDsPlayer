@@ -12,6 +12,7 @@ import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
 import 'package:ds_player/services/log/audit_log.dart';
 import 'package:ds_player/services/music/island_overlay.dart';
+import 'package:ds_player/services/media/video_preload_service.dart';
 import 'package:ds_player/services/music/music_controller.dart';
 import 'package:ds_player/services/music/music_widget_spec.dart';
 import 'package:ds_player/services/t4/danmaku_match_service.dart';
@@ -36,8 +37,18 @@ class PlayerTab extends StatefulWidget {
   State<PlayerTab> createState() => _PlayerTabState();
 }
 
+/// 缓存占用展示（字节 → 人类可读）。
+String _formatPreloadSize(int bytes) {
+  if (bytes <= 0) return '0 MB';
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / 1024).toStringAsFixed(1)} KB';
+}
+
 class _PlayerTabState extends State<PlayerTab> {
   String? _pluginVersion;
+  late String _preloadCacheSize;
   bool? _pluginInstalled; // null = 查询中
   bool _pluginFromFiles = false; // 插件中心 files 目录安装形态
   bool? _ijkInstalled; // IJK 插件探测（null = 查询中）
@@ -58,7 +69,27 @@ class _PlayerTabState extends State<PlayerTab> {
   @override
   void initState() {
     super.initState();
+    _preloadCacheSize = _formatPreloadSize(VideoPreloadService.cacheSizeBytes());
     _probePlugin();
+  }
+
+  Future<void> _showPreloadMinutesDialog() async {
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('预载时长上限'),
+        children: [
+          for (final m in const <int>[5, 10, 15, 20, 30])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, m),
+              child: Text('$m 分钟'),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || picked == null) return;
+    Pref.shortDramaPreloadMinutes = picked;
+    setState(() {});
   }
 
   @override
@@ -307,6 +338,46 @@ class _PlayerTabState extends State<PlayerTab> {
             '跳过片尾（秒）',
             Pref.skipTailSeconds,
             (v) => GStorage.setting.put('skipTailSeconds', v),
+          ),
+        ]),
+        _group(context, '短剧预载', [
+          _switchTile(
+            '短剧预载',
+            Pref.shortDramaPreload,
+            (v) {
+              Pref.shortDramaPreload = v;
+              SmartDialog.showToast(
+                  v ? '已开启：当前集较短时自动缓存下一集' : '已关闭：不再后台缓存视频');
+            },
+          ),
+          ListTile(
+            dense: true,
+            title: const Text('预载时长上限', style: TextStyle(fontSize: 13)),
+            subtitle: const Text('当前集和下一集都需短于这个时间',
+                style: TextStyle(fontSize: 11)),
+            trailing: TextButton(
+              onPressed: _showPreloadMinutesDialog,
+              child: Text('${Pref.shortDramaPreloadMinutes} 分钟'),
+            ),
+          ),
+          ListTile(
+            dense: true,
+            title:
+                const Text('清理短剧预载缓存', style: TextStyle(fontSize: 13)),
+            subtitle: const Text('含源的视频临时文件；不含手动下载和内核缓存',
+                style: TextStyle(fontSize: 11)),
+            trailing: TextButton(
+              onPressed: () {
+                final freed = VideoPreloadService.clearCache();
+                _preloadCacheSize =
+                    _formatPreloadSize(VideoPreloadService.cacheSizeBytes());
+                setState(() {});
+                SmartDialog.showToast(freed > 0
+                    ? '已清理 ${_formatPreloadSize(freed)}'
+                    : '暂无预载缓存');
+              },
+              child: Text(_preloadCacheSize),
+            ),
           ),
         ]),
         _group(context, '音乐播放器', [

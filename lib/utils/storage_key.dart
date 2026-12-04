@@ -400,6 +400,10 @@ abstract final class SettingBoxKey {
   static const String pluginFfmpegEnabled = 'pluginFfmpegEnabled';
   /// 预解析下一集直链（切集免解析等待，仅直链源生效；默认开保持现状）
   static const String preloadNextEpisode = 'preloadNextEpisode';
+  /// 短剧预载：缓存下一集视频字节（对齐短剧产品形态，默认开）
+  static const String shortDramaPreload = 'shortDramaPreload';
+  /// 短剧预载时长上限（分钟）：当前集已知时长不超档位才预载，默认 15
+  static const String shortDramaPreloadMinutes = 'shortDramaPreloadMinutes';
 
   /// 刷剧模式入口总开关（docs/ui/BINGE-WATCH-DESIGN.md §3.5）：默认开，
   /// 关 = 详情页胶囊与播放器面板条目全部隐藏（已进入的会话不受影响）
