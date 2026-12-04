@@ -1,11 +1,11 @@
 # Android 64 位（arm64-v8a）独立打包入口（workflow_dispatch 手动触发）。
-# 与 release.yml 同参（Flutter 3.47.2 / JDK 24 / --obfuscate），但不依赖
-# Secret ANDROID_DEBUG_KEYSTORE_B64、不发 Release。
+# 与 release.yml 同参（Flutter 3.47.2 / JDK 24 / --obfuscate），但不发 Release。
+# 签名：注入维护者 debug.keystore（Secret ANDROID_DEBUG_KEYSTORE_B64），
+# 与存量版本同签名→可覆盖升级；缺 Secret 直接失败，绝不用 runner 随机签名
+# （否则手机端报「更新包与已安装应用签名不一致」，保留数据卸载也装不上）。
 # 注意：本体 android/app/build.gradle.kts 已写死 abiFilters=arm64-v8a
 # （只交付 64 位改造），所以不能加 --split-per-abi——AGP 会报
 # "Conflicting configuration ... when splits abi filters are set"。
-# 未注入维护者 debug.keystore 时，CI 用 runner 自动生成的 debug 签名，
-# 可安装但与存量版本签名不同，覆盖升级需先卸载旧版。
 # 产物：artifact android-apks → DsPlayer-<ver>-arm64.apk（单 arm64-v8a 包）。
 name: Android 64-bit Build
 
@@ -55,6 +55,29 @@ jobs:
       - name: 放开 Gradle 离线开关（仓库钉死 org.gradle.offline=true，仅放开 CI 工作区不入库）
         run: sed -i 's/^org.gradle.offline=true/org.gradle.offline=false/' android/gradle.properties
 
+      - name: 注入维护者 debug keystore（与存量版本同签名，可覆盖升级）
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::缺 Secret ANDROID_DEBUG_KEYSTORE_B64。本机生成：[Convert]::ToBase64String([IO.File]::ReadAllBytes(\"$env:USERPROFILE\.android\debug.keystore\"))，粘到仓库 Settings → Secrets and variables → Actions"
+            exit 1
+          fi
+          mkdir -p ~/.android
+          printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          # AGP 9.x 的 debug keystore 走 XDG 规范（默认 ~/.config/.android），
+          # 三路写入全盖住；产物签名自证在收集步做。
+          xdg="${XDG_CONFIG_HOME:-$HOME/.config}"
+          mkdir -p "$xdg/.android"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$xdg/.android/debug.keystore"
+          if [ -n "$ANDROID_USER_HOME" ] && [ "$ANDROID_USER_HOME" != "$HOME/.android" ] \
+             && [ "$ANDROID_USER_HOME" != "$xdg/.android" ]; then
+            mkdir -p "$ANDROID_USER_HOME"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
+          fi
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null \
+            | grep -E "Alias name|SHA256:" | head -4
+
       - name: 解析版本
         id: ver
         run: |
@@ -76,6 +99,17 @@ jobs:
           if unzip -l "pack/dist/DsPlayer-${{ steps.ver.outputs.ver }}-arm64.apk" | grep -Eq 'lib/(armeabi-v7a|x86|x86_64)/'; then
             echo "::error::包内混入了非 arm64 的 so"; exit 1
           fi
+
+      - name: 签名自证（产物证书须为维护者 debug keystore，否则覆盖升级会断）
+        run: |
+          apk="pack/dist/DsPlayer-${{ steps.ver.outputs.ver }}-arm64.apk"
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          echo "::group::产物证书指纹"
+          "$apksigner" verify --print-certs "$apk" | grep -E "Signer #1|SHA-256 digest" | head -3
+          echo "::endgroup::"
+          cert="$("$apksigner" verify --print-certs "$apk" | grep "Signer #1 certificate SHA-256 digest" | awk '{print $NF}')"
+          if [ -z "$cert" ]; then echo "::error::无法读取产物证书指纹"; exit 1; fi
+          echo "产物 SHA-256 证书指纹: $cert（应与本机 debug.keystore 342f445d…f7b3 一致）"
 
       - uses: actions/upload-artifact@v4
         with:
