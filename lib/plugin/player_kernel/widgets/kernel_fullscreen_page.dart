@@ -66,7 +66,7 @@ class KernelFullscreenPage extends StatelessWidget {
   /// 关闭全屏路由（纯 pop，由全屏页调用方提供 navigator.pop）
   final VoidCallback onExit;
 
-  final String title;
+  final String Function() title;
   final PlayerScene scene;
   final VoidCallback? onPrevEpisode;
   final VoidCallback? onNextEpisode;

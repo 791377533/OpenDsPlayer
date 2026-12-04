@@ -409,7 +409,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         final view = buildKernelView(
           player,
           KernelViewConfig(
-            title: stripNameHtml(c.vod.vodName),
+            // 闭包标题：顶栏 Obx 内调用，切集实时变「剧名 · 第N集」
+            title: () => c.playerDisplayTitle,
             coverUrl: c.vod.vodPic,
             headSkip: c.headSkip,
             tailSkip: c.tailSkip,

@@ -85,8 +85,10 @@ class KernelViewConfig {
     this.customChromeBuilder,
   });
 
-  /// 播放页标题（共享控制层顶栏）
-  final String title;
+  /// 播放页标题（共享控制层顶栏）。用 getter 而非快照：全屏路由页不随
+  /// 宿主 body Obx 重建，静态值会停在进屏时；闭包在顶栏 Obx 内调用即可
+  /// 随切集更新（同 qualityIndex/repeatLabel 模式）。
+  final String Function() title;
   final String? kernelLabel;
   final PlayerScene scene;
   final VoidCallback? onPrevEpisode;

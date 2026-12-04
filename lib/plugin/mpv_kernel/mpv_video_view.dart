@@ -73,7 +73,7 @@ class MpvVideoView extends StatefulWidget {
        customChromeBuilder = config.customChromeBuilder;
 
   final MpvKernel kernel;
-  final String title;
+  final String Function() title;
 
   /// 全屏模式（KernelFullscreenPage 实例为 true）
   final bool fullScreen;

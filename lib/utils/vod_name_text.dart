@@ -29,6 +29,14 @@ String _decodeEntities(String s) {
 /// 剥掉所有 HTML 标签并解码常见实体，得纯文本
 String stripNameHtml(String s) => _decodeEntities(s.replaceAll(_tagRe, ''));
 
+/// 播放器控制层标题：「剧名 · 第N集」，N 为选集序号（从 1 起，与源侧
+/// 集名写法无关）。index < 0 时只出剧名（未选集/详情页未就绪）。
+String formatPlayerTitle(String rawName, int index) {
+  final name = stripNameHtml(rawName);
+  if (index < 0) return name;
+  return '$name · 第${index + 1}集';
+}
+
 // ===== 弹幕接口匹配用的标题清洗（2026-09-21，参考 danmu_api 接入文档 §4.2）=====
 
 /// 匹配用的噪声词：这些词出现在标题里会让服务端搜不到（它是拿整个字符串去

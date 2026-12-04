@@ -76,6 +76,7 @@
 |---|---|---|
 | [docs/player/BUILD-MPV-LITE.md](player/BUILD-MPV-LITE.md) | 自编译精简 MPV 构建指南（插件瘦身） | 部分实施（构建脚本已固化，NDK 编译待 WSL2 执行） |
 | [docs/player/BRIDGE-KERNEL-DESIGN.md](player/BRIDGE-KERNEL-DESIGN.md) | 桥接式内核插件设计（IJK 首发，DexClassLoader 同进程桥接） | 已实施（Ali 部分待立项） |
+| [docs/player/SEAMLESS-EPISODE-SWITCH.md](player/SEAMLESS-EPISODE-SWITCH.md) | 切集无缝过渡（Exo 末帧保留）/ 连播提示移除 / 控制层「剧名 · 第N集」 | 已实施 |
 | [docs/player/CONTROL-BAR-UNIFY-DESIGN.md](player/CONTROL-BAR-UNIFY-DESIGN.md) | 控制栏统一与内核无缝切换设计 | 已实施 |
 | [docs/player/CONTROLBAR-VISUAL-REWORK.md](player/CONTROLBAR-VISUAL-REWORK.md) | 控制栏视觉规格返工任务书（P5） | 已实施 |
 | [docs/player/DANMAKU-DEFLATE-FIX.md](player/DANMAKU-DEFLATE-FIX.md) | 弹幕 deflate 压缩修复任务书 | 已实施 |

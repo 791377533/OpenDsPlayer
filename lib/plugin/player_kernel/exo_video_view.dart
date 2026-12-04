@@ -76,7 +76,7 @@ class ExoVideoView extends StatefulWidget {
        customChromeBuilder = config.customChromeBuilder;
 
   final ExoKernel kernel;
-  final String title;
+  final String Function() title;
 
   /// 全屏模式（横屏沉浸页内为 true）
   final bool fullScreen;
@@ -345,7 +345,12 @@ class _ExoVideoViewState extends State<ExoVideoView> {
         // 无流驱动的视图也必须换绑新 controller，否则换集后黑屏冻结
         : Obx(() {
             ctr.vcEpoch.value;
-            final vc = ctr.videoPlayerController;
+            // 换集无缝：新源首帧就绪前继续画旧 controller 的末帧，
+            // 避免 setDataSource 重建窗口内 vc==null 的空占位黑屏
+            // （IJK/MPV 复用 texture 天然如此，Exo 在此对齐）
+            final vc = ctr.frameReady.value
+                ? ctr.videoPlayerController
+                : ctr.frozenVideoPlayerController;
             if (vc == null) return const SizedBox.expand();
             // 画面比例（FongMi 同款，docs/player/VIDEO-SCALE-DESIGN.md）：
             // 三内核共享 helper 消费 videoFit，MPV 同构语义

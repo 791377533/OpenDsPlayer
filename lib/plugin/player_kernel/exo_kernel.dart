@@ -334,6 +334,49 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
 
   VideoPlayerController? get videoPlayerController => _vc;
 
+  // ---- 换集无缝：旧帧保留到新源首帧 ----
+  // Exo 换源原本「pause → dispose 旧 controller → initialize 新 controller」
+  // 期间视图拿到 vc==null 渲染空占位（黑屏 0.x 秒）。IJK/MPV 复用 texture
+  // 天然保留末帧，这里给 Exo 补同款观感：旧 controller 摘监听+暂停但不销毁，
+  // 视图在新首帧就绪前继续画旧 controller 的末帧。
+  /// 被冻结的上一集 controller（新首帧就绪后销毁）
+  VideoPlayerController? _frozenVc;
+  VideoPlayerController? get frozenVideoPlayerController => _frozenVc;
+
+  /// 当前 controller 是否已可出画；false 期间视图继续渲染 [_frozenVc]
+  final RxBool frameReady = true.obs;
+
+  /// 首帧迟到兜底：超时强制换帧，防新源失败时旧帧永久挂住
+  Timer? _frameHandoffTimer;
+
+  /// 新源首帧到达（或兜底超时）：切视图到新 controller 并回收旧帧
+  void _handoffFrame() {
+    _frameHandoffTimer?.cancel();
+    _frameHandoffTimer = null;
+    if (frameReady.value) return;
+    frameReady.value = true;
+    final old = _frozenVc;
+    _frozenVc = null;
+    vcEpoch.value++;
+    if (old != null) {
+      // 给视图一帧时间换绑新 controller 再销毁旧 native player，
+      // 否则 VideoPlayer(old) 下一帧拿已释放的 player id 会抛 Bad state
+      unawaited(Future<void>.delayed(const Duration(milliseconds: 80), () async {
+        try {
+          await old.dispose();
+        } catch (_) {
+          // 视图已换绑，旧帧释放异常无需外抛
+        }
+      }));
+    }
+  }
+
+  @override
+  void notifyFirstFrame() {
+    super.notifyFirstFrame();
+    _handoffFrame();
+  }
+
   /// 外部加载直链（对齐 PlayerKernel.setDataSource 主参数）
   @override
   Future<void> setDataSource(
@@ -400,9 +443,21 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
     // _completedNotified 刚被重置，残余收口把它重新置 true → 新源播完被
     // 误判「已通知宿主」→ 连播断链。凡连播进入的集（旧源必停在 EOF）必
     // 中招；手动选集旧源停在中间不触发。旧源状态从本入口起全部作废
-    _vc?.removeListener(_onTick);
-    await _vc?.pause();
-    await _disposeController();
+    // 换集无缝：摘监听+暂停后先冻结旧 vc（保留末帧给视图），不再立即
+    // dispose；首帧到达/兜底超时才由 _handoffFrame 回收，避免黑屏空窗。
+    _frameHandoffTimer?.cancel();
+    _frameHandoffTimer = null;
+    final frozen = _vc;
+    frozen?.removeListener(_onTick);
+    if (frozen != null) {
+      await frozen.pause();
+      _frozenVc = frozen;
+      frameReady.value = false;
+      // HLS/慢源首帧迟到兜底：1.5s 后强制换帧（新源失败不留旧帧挂死）
+      _frameHandoffTimer = Timer(const Duration(milliseconds: 1500), _handoffFrame);
+    }
+    _vc = null;
+    vcEpoch.value++;
     // FFmpeg 软解 so 兜底加载（plugin_ffmpeg）：Activity onCreate 已后台预载，
     // 此处 await 原生 once 秒回——覆盖「插件后装/预载竞态」场景。必须早于
     // 首次 supportsFormat（buildAndInit 的 initialize 才建渲染器），且必须在
@@ -853,18 +908,26 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
   }
 
   Future<void> _disposeController() async {
+    _frameHandoffTimer?.cancel();
+    _frameHandoffTimer = null;
     final vc = _vc;
+    final frozen = _frozenVc;
     _vc = null;
+    _frozenVc = null;
+    frameReady.value = true;
     // 必须通知视图层换绑：video_player 的 dispose 会删掉 native player
     // （`_players[id]`），而 UI 的 VideoPlayer(vc) widget 下一帧 build 时
     // 会按旧 id 取 player → 抛 `Bad state: No active player with ID N`
     // （真机央视频实锤：初始化失败销毁后 UI 未重建，异常刷屏）。
     // 递增 vcEpoch 让 Obx 重跑 → vc==null → 渲染占位，避免持旧 controller
     vcEpoch.value++;
-    try {
-      await vc?.dispose();
-    } catch (e) {
-      if (kDebugMode) debugPrint('exo dispose: $e');
+    for (final c in {vc, frozen}) {
+      if (c == null) continue;
+      try {
+        await c.dispose();
+      } catch (e) {
+        if (kDebugMode) debugPrint('exo dispose: $e');
+      }
     }
   }
 }

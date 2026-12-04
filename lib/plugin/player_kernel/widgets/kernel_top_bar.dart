@@ -48,7 +48,7 @@ class KernelTopBar extends StatefulWidget {
   });
 
   final PlayerKernel kernel;
-  final String title;
+  final String Function() title;
 
   /// 弹幕层（非 null = 有弹幕源）
   final Widget? danmuWidget;
@@ -155,7 +155,9 @@ class _KernelTopBarState extends State<KernelTopBar> {
               ),
               Expanded(
                 child: Text(
-                  widget.title,
+                  // getter 化标题：在顶栏 Obx 内调用，切集（episodeIndex
+                  // 变化）自动重建——全屏路由页无需重建即可跟新集名
+                  widget.title(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

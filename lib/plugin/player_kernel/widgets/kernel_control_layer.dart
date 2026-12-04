@@ -68,7 +68,7 @@ class KernelControlLayer extends StatefulWidget {
   });
 
   final PlayerKernel kernel;
-  final String title;
+  final String Function() title;
 
   /// 全屏切换（全屏页 = 退出，内嵌 = 进全屏；内核视图各自实现路由）
   final VoidCallback onToggleFullScreen;

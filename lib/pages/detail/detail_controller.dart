@@ -1061,6 +1061,11 @@ class DetailController extends GetxController {
     return '$name · ${eps[ep].name}';
   }
 
+  /// 播放控制层标题：剧名 · 第N集（第N集按选集序号，与源侧集名写法无关）。
+  /// 内部读 Rx，控制层顶栏在 Obx 中调用闭包即可随切集实时更新。
+  String get playerDisplayTitle =>
+      formatPlayerTitle(vod.vodName, episodeIndex.value);
+
   /// 武装首帧 watchdog：捕获当轮代际号，触发前二次校验（§5.2-5）
   void _armFirstFrameWatch() {
     _firstFrameWatch?.cancel();
@@ -2371,7 +2376,7 @@ class DetailController extends GetxController {
       case PlayRepeatMode.sequence || PlayRepeatMode.listLoop:
         final next = _seqNeighbor(1);
         if (next != null) {
-          SmartDialog.showToast('已自动连播下一集');
+          // 自动连播不再弹提示：切集画面本身即是反馈，toast 反而打断沉浸
           playEpisode(lineIndex.value, next);
         } else if (repeatMode.value == PlayRepeatMode.listLoop &&
             playSequence().isNotEmpty) {
@@ -2733,7 +2738,7 @@ class DetailController extends GetxController {
       PipService.pipViewBuilder = () => buildKernelView(
             kernel,
             KernelViewConfig(
-              title: stripNameHtml(vod.vodName),
+              title: () => playerDisplayTitle,
               coverUrl: vod.vodPic,
               onPrevEpisode: playPrev,
               onNextEpisode: playNext,

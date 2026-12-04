@@ -69,7 +69,7 @@ class IjkVideoView extends StatefulWidget {
        customChromeBuilder = config.customChromeBuilder;
 
   final IjkKernel kernel;
-  final String title;
+  final String Function() title;
 
   /// 全屏模式（横屏沉浸页内为 true）
   final bool fullScreen;

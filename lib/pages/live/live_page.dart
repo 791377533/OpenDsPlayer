@@ -556,7 +556,7 @@ class LiveController extends GetxController {
       PipService.pipViewBuilder = () => buildKernelView(
             kernel,
             KernelViewConfig(
-              title: currentChannel.value?.name ?? '电视',
+              title: () => currentChannel.value?.name ?? '电视',
               scene: PlayerScene.live,
               onPrevEpisode: prevChannel,
               onNextEpisode: nextChannel,
@@ -1133,7 +1133,7 @@ class _LivePageState extends State<LivePage> {
                   child: buildKernelView(
                     player,
                     KernelViewConfig(
-                      title: title,
+                      title: () => c.currentChannel.value?.name ?? '电视',
                       scene: PlayerScene.live,
                       // 非全屏顶栏返回 = 销毁播放器并回到点播页（双内核统一机制）
                       onHostBackRequest: c.exitToVodTab,
