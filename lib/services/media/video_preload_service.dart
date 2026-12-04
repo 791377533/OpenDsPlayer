@@ -1,0 +1,524 @@
+import 'dart:async';
+import 'dart:convert' show base64Url, utf8;
+import 'dart:io';
+
+import 'package:crypto/crypto.dart' show sha1;
+import 'package:ds_player/utils/json_utils.dart';
+import 'package:ds_player/utils/path_utils.dart' show tmpDirPath;
+
+/// 短剧预载：把下一集的视频字节提前落盘，切集时走本机回环代理读缓存。
+///
+/// 设计要点（docs/ui/SHORT-DRAMA-PRELOAD-DESIGN.md）：
+/// - MP4/渐进流整文件缓存，带 Range 透传；未命中时透明回源，不阻断播放；
+/// - m3u8 按清单逐分片缓存，代理把清单内分片 URL 改写成回环代理地址，
+///   Exo/MPV 的分片请求同样命中缓存（防盗链头随代理 URL 携带）；
+/// - 缓存目录 `<tmp>/video_preload`，键 = sha1(url + 归一化请求头)，
+///   元信息写同名 .json（done/bytes/type）；
+/// - 单集字节上限按「时长上限 × 4MB/分钟」估算（约 0.5 Mbps），
+///   命中前不替用户做流量决策；本服务不新增任何 pub 依赖。
+abstract final class VideoPreloadService {
+  static const int _defaultMaxBytes = 96 * 1024 * 1024;
+  static final RegExp _keyRe = RegExp(r'^[a-f0-9]{40}$');
+  static final Set<String> _warming = <String>{};
+  static HttpServer? _server;
+  static Future<int>? _starting;
+
+  /// 缓存根目录。单测未跑 main() 时 tmpDirPath 未初始化，落系统临时目录。
+  static String get cacheRoot {
+    try {
+      return '${tmpDirPath}${Platform.pathSeparator}video_preload';
+    } on LateInitializationError {
+      return '${Directory.systemTemp.path}${Platform.pathSeparator}'
+          'video_preload_test';
+    }
+  }
+
+  static File _file(String name) =>
+      File('${cacheRoot}${Platform.pathSeparator}$name');
+
+  /// 缓存键：URL + 小写排序后的请求头（防盗链头不同视为不同资源）。
+  static String cacheKey(String url, Map<String, String> headers) {
+    final keys = headers.keys.toList()..sort();
+    final buf = StringBuffer(url);
+    for (final k in keys) {
+      buf
+        ..write('\n')
+        ..write(k.toLowerCase())
+        ..write('=')
+        ..write(headers[k] ?? '');
+    }
+    return sha1.convert(utf8.encode(buf.toString())).toString();
+  }
+
+  /// 时长上限 → 单集预载字节预算（4MB/分钟 ≈ 0.5 Mbps 的短剧档）。
+  static int maxBytesForMinutes(int minutes) {
+    final m = minutes.clamp(1, 60);
+    return m * 4 * 1024 * 1024;
+  }
+
+  /// 开启判定：已知本集时长且不超过档位才预载（短剧场景）。
+  static bool shouldPreload({
+    required int currentSeconds,
+    required int limitMinutes,
+  }) {
+    final limit = limitMinutes.clamp(1, 60);
+    return currentSeconds > 0 && currentSeconds <= limit * 60;
+  }
+
+  /// m3u8（含 m3u）识别：清单走逐分片预载分支。
+  static bool isPlaylistUrl(String url) {
+    final p = url.split('?').first.toLowerCase();
+    return p.endsWith('.m3u8') || p.endsWith('.m3u');
+  }
+
+  /// 清单 EXTINF 总时长（秒，取整）。
+  static int playlistSeconds(String text) {
+    final re = RegExp(r'#EXTINF:\s*([\d.]+)', caseSensitive: false);
+    var total = 0.0;
+    for (final m in re.allMatches(text)) {
+      total += double.tryParse(m.group(1) ?? '') ?? 0;
+    }
+    return total.round();
+  }
+
+  /// 是否已完整预载（元信息 done=true 且文件非空）。
+  static bool isReady(String url, Map<String, String> headers) =>
+      isKeyReady(cacheKey(url, headers));
+
+  static bool isKeyReady(String key) {
+    if (!_keyRe.hasMatch(key)) return false;
+    final f = _file('$key.bin');
+    if (!f.existsSync() || f.lengthSync() <= 0) return false;
+    final meta = _file('$key.json');
+    if (!meta.existsSync()) return false;
+    try {
+      final m = JsonUtils.parseStrict(meta.readAsStringSync());
+      return m is Map && m['done'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 已缓存字节数（只计 .bin，元信息忽略）。
+  static int cacheSizeBytes() {
+    final dir = Directory(cacheRoot());
+    if (!dir.existsSync()) return 0;
+    var total = 0;
+    for (final entity in dir.listSync()) {
+      if (entity is File && entity.path.endsWith('.bin')) {
+        total += entity.lengthSync();
+      }
+    }
+    return total;
+  }
+
+  /// 清空短剧预载缓存，返回释放字节数。在飞下载无法取消，落盘会被拦截。
+  static int clearCache() {
+    final dir = Directory(cacheRoot());
+    if (!dir.existsSync()) return 0;
+    var freed = 0;
+    for (final entity in dir.listSync()) {
+      if (entity is File &&
+          (entity.path.endsWith('.bin') ||
+              entity.path.endsWith('.part') ||
+              entity.path.endsWith('.json'))) {
+        if (entity.path.endsWith('.bin')) freed += entity.lengthSync();
+        try {
+          entity.deleteSync();
+        } catch (_) {}
+      }
+    }
+    return freed;
+  }
+
+  /// 回环代理端口（懒启动，应用进程内常驻）。
+  static Future<int> ensurePort() async {
+    final port = _server?.port;
+    if (port != null) return port;
+    return _starting ??= _start();
+  }
+
+  static Future<int> _start() async {
+    try {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) => unawaited(_handle(req)));
+      _server = server;
+      return server.port;
+    } finally {
+      _starting = null;
+    }
+  }
+
+  /// 播放器可消费的代理 URL：源地址与请求头随 query 携带（代理端注入）。
+  static Future<String> playableUrl(
+    String url,
+    Map<String, String> headers,
+  ) async {
+    final port = await ensurePort();
+    final key = cacheKey(url, headers);
+    final u = base64Url.encode(utf8.encode(url));
+    final h = base64Url.encode(utf8.encode(JsonUtils.encode(headers)));
+    return 'http://127.0.0.1:$port/vp/$key?u=$u&h=$h';
+  }
+
+  /// 预载下一条直链。返回 true = 已完整落盘；失败静默（真切集走正常链路）。
+  static Future<bool> warm(
+    String url,
+    Map<String, String> headers, {
+    int maxBytes = _defaultMaxBytes,
+    int maxSeconds = 0,
+  }) async {
+    final key = cacheKey(url, headers);
+    if (_warming.contains(key)) return false;
+    if (isKeyReady(key)) return true;
+    _warming.add(key);
+    final client = HttpClient()..idleTimeout = const Duration(seconds: 60);
+    try {
+      final uri = Uri.tryParse(url);
+      if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+        return false;
+      }
+      final req = client.openUrl('GET', uri)
+        ..followRedirects = true
+        ..maxRedirects = 5;
+      headers.forEach((k, v) => req.headers.set(k, v));
+      final resp = await req.close().timeout(const Duration(seconds: 30));
+      if (isPlaylistUrl(url) && resp.statusCode == 200) {
+        final text = await utf8.decoder.bind(resp).join();
+        // 下一集时长可从清单 EXTINF 得知：超档位直接不缓存（对齐截图口径）
+        if (maxSeconds > 0 && playlistSeconds(text) > maxSeconds) return false;
+        final base = uri.resolve('.');
+        var used = 0;
+        for (final line in text.split('\n')) {
+          final raw = line.trim();
+          if (raw.isEmpty || raw.startsWith('#')) continue;
+          final seg = base.resolve(raw).toString();
+          final budget = maxBytes - used;
+          if (budget <= 0) break;
+          final segKey = cacheKey(seg, headers);
+          if (!await _warmSegment(client, seg, headers, segKey, budget)) break;
+          final f = _file('$segKey.bin');
+          if (f.existsSync()) used += f.lengthSync();
+        }
+        return used > 0;
+      }
+      return await _saveResponse(resp: resp, key: key, maxBytes: maxBytes);
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
+      _warming.remove(key);
+    }
+  }
+
+  static Future<bool> _warmSegment(
+    HttpClient client,
+    String url,
+    Map<String, String> headers,
+    String key,
+    int maxBytes,
+  ) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    final req = client.openUrl('GET', uri)
+      ..followRedirects = true
+      ..maxRedirects = 5;
+    headers.forEach((k, v) => req.headers.set(k, v));
+    final resp = await req.close().timeout(const Duration(seconds: 30));
+    return _saveResponse(resp: resp, key: key, maxBytes: maxBytes);
+  }
+
+  /// 响应体落盘（完整 200 才落）；超限丢弃 part，不让半文件被命中。
+  static Future<bool> _saveResponse({
+    required HttpClientResponse resp,
+    required String key,
+    required int maxBytes,
+  }) async {
+    if (resp.statusCode != 200) {
+      await resp.drain<Object?>();
+      return false;
+    }
+    final dir = Directory(cacheRoot())..createSync(recursive: true);
+    final part = _file('$key.part');
+    final sink = part.openWrite();
+    var total = 0;
+    try {
+      await for (final chunk in resp) {
+        total += chunk.length;
+        if (total > maxBytes) {
+          await sink.close();
+          if (part.existsSync()) part.deleteSync();
+          return false;
+        }
+        sink.add(chunk);
+      }
+      await sink.flush();
+      await sink.close();
+      final target = _file('$key.bin');
+      if (target.existsSync()) target.deleteSync();
+      part.renameSync(target.path);
+      _file('$key.json').writeAsStringSync(JsonUtils.encode(<String, dynamic>{
+        'done': true,
+        'bytes': total,
+        'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
+      }));
+      _evict(_defaultMaxBytes);
+      return true;
+    } catch (_) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      if (part.existsSync()) part.deleteSync();
+      return false;
+    }
+  }
+
+  /// 总量超过预算时按最旧优先淘汰（当前预载文件刚写过，不会被淘汰）。
+  static void _evict(int maxBytes) {
+    final dir = Directory(cacheRoot());
+    if (!dir.existsSync()) return;
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.bin'))
+        .toList()
+      ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+    var total = files.fold<int>(0, (sum, f) => sum + f.lengthSync());
+    for (final f in files) {
+      if (total <= maxBytes) break;
+      total -= f.lengthSync();
+      _removeSidecars(f);
+      try {
+        f.deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  static void _removeSidecars(File bin) {
+    final name = bin.uri.pathSegments.last.replaceFirst(RegExp(r'\.bin$'), '');
+    for (final suffix in const <String>['.json', '.part']) {
+      final side = _file('$name$suffix');
+      if (side.existsSync()) {
+        try {
+          side.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
+
+  static Future<void> _handle(HttpRequest req) async {
+    try {
+      final parts = req.uri.pathSegments;
+      if (parts.length < 2 || parts.first != 'vp' || !_keyRe.hasMatch(parts[1])) {
+        _text(req, 400, 'bad preload key');
+        return;
+      }
+      final key = parts[1];
+      final q = req.uri.queryParameters;
+      final rawUrl = q['u'];
+      final rawHeaders = q['h'];
+      if (rawUrl == null || rawHeaders == null) {
+        _text(req, 400, 'missing preload params');
+        return;
+      }
+      final url = utf8.decode(base64Url.decode(rawUrl));
+      final headers = _decodeHeaders(rawHeaders);
+      if (isKeyReady(key)) {
+        await _serveFile(req, _file('$key.bin'), _metaType(key));
+        return;
+      }
+      await _passthrough(req, url, headers, key);
+    } catch (e) {
+      _text(req, 502, 'video preload failed: $e');
+    }
+  }
+
+  static Map<String, String> _decodeHeaders(String raw) {
+    final out = <String, String>{};
+    try {
+      final v = JsonUtils.parseStrict(utf8.decode(base64Url.decode(raw)));
+      if (v is Map) {
+        v.forEach((k, value) => out[k.toString()] = value.toString());
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  static String _metaType(String key) {
+    final meta = _file('$key.json');
+    if (!meta.existsSync()) return 'video/mp4';
+    try {
+      final m = JsonUtils.parseStrict(meta.readAsStringSync());
+      if (m is Map) {
+        final t = (m['type'] ?? '').toString();
+        if (t.isNotEmpty) return t;
+      }
+    } catch (_) {}
+    return 'video/mp4';
+  }
+
+  /// 命中缓存：标准 Range（含后缀范围）响应 206，非法范围 416。
+  static Future<void> _serveFile(
+    HttpRequest req,
+    File file,
+    String contentType,
+  ) async {
+    final length = file.lengthSync();
+    final range = parseByteRange(req.headers.value(HttpHeaders.rangeHeader), length);
+    if (range == null && req.headers.value(HttpHeaders.rangeHeader) != null) {
+      final res = req.response..statusCode = 416;
+      res.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$length');
+      unawaited(res.close());
+      return;
+    }
+    final start = range?.start ?? 0;
+    final end = range?.end ?? (length - 1);
+    final res = req.response..statusCode = range == null ? 200 : 206;
+    res.headers.set(HttpHeaders.contentTypeHeader, contentType);
+    res.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    res.headers.set(HttpHeaders.contentLengthHeader, '${end - start + 1}');
+    if (range != null) {
+      res.headers.set(
+          HttpHeaders.contentRangeHeader, 'bytes $start-$end/$length');
+    }
+    if (req.method == 'HEAD') {
+      unawaited(res.close());
+      return;
+    }
+    await for (final chunk in file.openRead(start, end + 1)) {
+      res.add(chunk);
+    }
+    await res.close();
+  }
+
+  /// 未命中：透明回源；顺带把完整 200 落盘，下次切回即命中。
+  static Future<void> _passthrough(
+    HttpRequest req,
+    String url,
+    Map<String, String> headers,
+    String key,
+  ) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) {
+      _text(req, 400, 'bad upstream url');
+      return;
+    }
+    final client = HttpClient()..idleTimeout = const Duration(seconds: 60);
+    try {
+      final rq = client.openUrl('GET', uri)
+        ..followRedirects = true
+        ..maxRedirects = 5;
+      headers.forEach((k, v) => rq.headers.set(k, v));
+      final clientRange = req.headers.value(HttpHeaders.rangeHeader);
+      if (clientRange != null) {
+        rq.headers.set(HttpHeaders.rangeHeader, clientRange);
+      }
+      final resp = await rq.close().timeout(const Duration(seconds: 30));
+      final res = req.response..statusCode = resp.statusCode;
+      for (final h in const <String>[
+        HttpHeaders.contentTypeHeader,
+        HttpHeaders.contentLengthHeader,
+        HttpHeaders.contentRangeHeader,
+        HttpHeaders.acceptRangesHeader,
+      ]) {
+        final v = resp.headers.value(h);
+        if (v != null) res.headers.set(h, v);
+      }
+      res.headers.set(HttpHeaders.acceptRangesHeader,
+          resp.headers.value(HttpHeaders.acceptRangesHeader) ?? 'bytes');
+
+      // HLS：清单内的分片地址改写成回环代理地址，分片请求才走本地缓存
+      if (isPlaylistUrl(url) && resp.statusCode == 200) {
+        final text = await utf8.decoder.bind(resp).join();
+        final base = uri.resolve('.');
+        final buf = StringBuffer();
+        for (final line in text.split('\n')) {
+          final raw = line.trimRight();
+          if (raw.isEmpty || raw.startsWith('#')) {
+            buf.writeln(raw);
+            continue;
+          }
+          buf.writeln(await playableUrl(base.resolve(raw).toString(), headers));
+        }
+        final bytes = utf8.encode(buf.toString());
+        res.headers.set(HttpHeaders.contentLengthHeader, '${bytes.length}');
+        res.add(bytes);
+        await res.close();
+        return;
+      }
+
+      if (resp.statusCode != 200 || clientRange != null) {
+        await resp.pipe(res);
+        return;
+      }
+      // 渐进流：边回源边写缓存（Range 请求不落，避免半文件被当完整缓存）
+      final part = _file('$key.part');
+      final sink = part.openWrite();
+      var total = 0;
+      try {
+        await for (final chunk in resp) {
+          total += chunk.length;
+          res.add(chunk);
+          if (total <= _defaultMaxBytes) sink.add(chunk);
+        }
+        await res.close();
+        await sink.flush();
+        await sink.close();
+        if (total <= _defaultMaxBytes) {
+          final target = _file('$key.bin');
+          if (target.existsSync()) target.deleteSync();
+          part.renameSync(target.path);
+          _file('$key.json').writeAsStringSync(JsonUtils.encode(<String, dynamic>{
+            'done': true,
+            'bytes': total,
+            'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
+          }));
+          _evict(_defaultMaxBytes);
+        } else if (part.existsSync()) {
+          part.deleteSync();
+        }
+      } catch (_) {
+        try {
+          await sink.close();
+        } catch (_) {}
+        if (part.existsSync()) part.deleteSync();
+      }
+    } catch (e) {
+      _text(req, 502, 'video preload failed: $e');
+    } finally {
+      client.close();
+    }
+  }
+
+  static void _text(HttpRequest req, int code, String msg) {
+    try {
+      final res = req.response..statusCode = code;
+      res.headers.set(HttpHeaders.contentTypeHeader, 'text/plain; charset=utf-8');
+      res.add(utf8.encode(msg));
+      unawaited(res.close());
+    } catch (_) {}
+  }
+}
+
+/// 解析 HTTP Range（bytes=a-b / bytes=-n / bytes=n-），越界返回 null。
+({int start, int end})? parseByteRange(String? raw, int length) {
+  if (raw == null || length <= 0) return null;
+  final m = RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(raw.trim());
+  if (m == null) return null;
+  final a = m.group(1) ?? '';
+  final b = m.group(2) ?? '';
+  if (a.isEmpty && b.isEmpty) return null;
+  if (a.isEmpty) {
+    final suffix = int.tryParse(b);
+    if (suffix == null || suffix <= 0) return null;
+    final start = length - suffix > 0 ? length - suffix : 0;
+    return (start: start, end: length - 1);
+  }
+  final start = int.tryParse(a);
+  if (start == null || start >= length) return null;
+  final parsedEnd = b.isEmpty ? length - 1 : int.tryParse(b);
+  if (parsedEnd == null || parsedEnd < start) return null;
+  return (start: start, end: parsedEnd < length ? parsedEnd : length - 1);
+}

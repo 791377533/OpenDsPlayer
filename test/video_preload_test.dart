@@ -1,0 +1,104 @@
+import 'package:ds_player/services/media/video_preload_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// 短剧预载纯逻辑契约测试（docs/ui/SHORT-DRAMA-PRELOAD-DESIGN.md §六）：
+/// 不建 binding、不碰 Hive、不起 HttpServer，只断言输入输出。
+void main() {
+  group('cacheKey（缓存键）', () {
+    test('同 URL 同头稳定；头顺序不同视为同一资源', () {
+      const url = 'https://example.com/v/01.mp4';
+      final a = VideoPreloadService.cacheKey(
+          url, const <String, String>{'Referer': 'https://a/', 'UA': 'x'});
+      final b = VideoPreloadService.cacheKey(
+          url, const <String, String>{'UA': 'x', 'Referer': 'https://a/'});
+      expect(a, b);
+      expect(a.length, 40);
+    });
+
+    test('请求头值不同 = 不同资源（防盗链场景）', () {
+      const url = 'https://example.com/v/01.mp4';
+      final a = VideoPreloadService.cacheKey(
+          url, const <String, String>{'Referer': 'https://a/'});
+      final b = VideoPreloadService.cacheKey(
+          url, const <String, String>{'Referer': 'https://b/'});
+      expect(a, isNot(b));
+    });
+
+    test('URL 不同 = 不同资源', () {
+      expect(
+        VideoPreloadService.cacheKey('https://x/1.mp4', const {}),
+        isNot(VideoPreloadService.cacheKey('https://x/2.mp4', const {})),
+      );
+    });
+  });
+
+  group('时长档位判定', () {
+    test('时长上限换算字节预算，1~60 分钟钳制', () {
+      expect(VideoPreloadService.maxBytesForMinutes(15),
+          15 * 4 * 1024 * 1024);
+      expect(VideoPreloadService.maxBytesForMinutes(0),
+          VideoPreloadService.maxBytesForMinutes(1));
+      expect(VideoPreloadService.maxBytesForMinutes(999),
+          VideoPreloadService.maxBytesForMinutes(60));
+    });
+
+    test('当前集时长未知或超档位不预载；等于边界可预载', () {
+      expect(
+          VideoPreloadService.shouldPreload(
+              currentSeconds: 0, limitMinutes: 15),
+          isFalse);
+      expect(
+          VideoPreloadService.shouldPreload(
+              currentSeconds: 901, limitMinutes: 15),
+          isFalse);
+      expect(
+          VideoPreloadService.shouldPreload(
+              currentSeconds: 900, limitMinutes: 15),
+          isTrue);
+      expect(
+          VideoPreloadService.shouldPreload(
+              currentSeconds: 120, limitMinutes: 15),
+          isTrue);
+    });
+  });
+
+  group('m3u8 清单', () {
+    test('识别 m3u8/m3u（忽略 query）', () {
+      expect(VideoPreloadService.isPlaylistUrl('https://x/a.m3u8?k=1'), isTrue);
+      expect(VideoPreloadService.isPlaylistUrl('https://x/a.M3U8'), isTrue);
+      expect(VideoPreloadService.isPlaylistUrl('https://x/a.ts'), isFalse);
+    });
+
+    test('EXTINF 时长求和（含大小写与无效值）', () {
+      const text = '#EXTM3U\n#EXTINF:10.4,a\nseg1.ts\n'
+          '#extinf:4.6,b\nseg2.ts\n#EXTINF:xx,c\nseg3.ts\n';
+      expect(VideoPreloadService.playlistSeconds(text), 15);
+    });
+  });
+
+  group('parseByteRange（Range 透传契约）', () {
+    const length = 1000;
+    test('普通范围与缺省终点', () {
+      expect(parseByteRange('bytes=100-199', length),
+          (start: 100, end: 199));
+      expect(parseByteRange('bytes=900-', length), (start: 900, end: 999));
+    });
+
+    test('后缀范围', () {
+      expect(parseByteRange('bytes=-100', length), (start: 900, end: 999));
+      expect(parseByteRange('bytes=-5000', length), (start: 0, end: 999));
+    });
+
+    test('越界终点截断到文件尾', () {
+      expect(parseByteRange('bytes=10-5000', length), (start: 10, end: 999));
+    });
+
+    test('非法/不可满足范围返回 null', () {
+      expect(parseByteRange(null, length), isNull);
+      expect(parseByteRange('bytes=1000-', length), isNull);
+      expect(parseByteRange('bytes=20-10', length), isNull);
+      expect(parseByteRange('bytes=-0', length), isNull);
+      expect(parseByteRange('items=0-9', length), isNull);
+    });
+  });
+}

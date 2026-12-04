@@ -1,6 +1,6 @@
 # docs/ 文档地图（README）
 
-> 状态：持续维护 ｜ 最后更新：2026-12-01
+> 状态：持续维护 ｜ 最后更新：2026-12-04
 > 本页是 `docs/` 的入口与全量地图。**改代码先读 [ROADMAP.md](ROADMAP.md)（任务总调度）；动 T4 协议先读 [SOURCE-COMPAT.md](SOURCE-COMPAT.md)（已知差异矩阵，新坑先补表再修）**。
 > 全量覆盖当前 `git ls-files docs` 的受控文件（本页自身除外）；**状态以各文档元信息块为唯一源**，本表只做镜像。
 > 本表**不含日期列**——日期是各文档元信息块的职责，复制到这里必然漂移（2026-12-01 清理时发现有 39 处日期与元信息块不一致）。
@@ -196,6 +196,7 @@
 
 | 路径 | 一句话说明 | 状态 |
 |---|---|---|
+| [docs/ui/SHORT-DRAMA-PRELOAD-DESIGN.md](ui/SHORT-DRAMA-PRELOAD-DESIGN.md) | 短剧预载：设置页三项（总开关 / 时长上限 / 清缓存含占用） + 下一集字节缓存（MP4 整文件与 m3u8 分片走本机回环代理，Range/防盗链透传），与既有「预解析下一集」两层互补 | 部分实施（CI 待验；真机切集命中待人工验收） |
 | [docs/ui/HOME-BROWSER-DESIGN.md](ui/HOME-BROWSER-DESIGN.md) | **首页浏览器模式设计**（对标 Via 的纯浏览能力，产品的中立门面）：地址栏三态（idle/editing/loading）+ URL/关键词判定 + 前进/停止 + **多标签与 window.open 新开窗口**（`supportMultipleWindows` + `onCreateWindow` + windowId 透传，漏传=白屏）+ 会话恢复 + 后台标签媒体暂停 + 书签/历史/下载（DownloadManager）+ 页内查找 + 长按链接菜单 + 电脑版 UA + 返回键四层分流；**不注入 ds 桥/不挂 booster/不复用 WebWindowActivity/**；含 adb+MCP 双通道动作 | 部分实施（T0–T9 代码完成；真机 18 项待验） |
 | [docs/ui/prototype/28-home-browser.html](ui/prototype/28-home-browser.html) | 原型 28：首页浏览器十屏（起始页 / 浏览中 idle / 加载中 / 标签面板 / 主菜单 / 书签 / 历史 / 页内查找 / 长按链接菜单 / 错误态，日夜可切） | 设计稿 |
 | [docs/ui/UI-MATURITY-REFACTOR-PLAN.md](ui/UI-MATURITY-REFACTOR-PLAN.md) | **UI 机制成熟度重构方案**（对标 Immich 90 分，Pro 2.x 质量工程，不改功能不改视觉）：现状六层评估（弹层骨架 90 / 组件复用 80 / 焦点双形态 95 / 分离 85 / token 45 / 行级 DSL 30）+ 对标系实测（RustDesk/Immich/AppFlowy/Spotube）+ 四任务（**T1** SettingGroup+SettingTile 行级 DSL · T2 AppText/AppSpacing 字号间距 token · T3 列表三态收口 · T4 site_manage 拆分）+ 四批次与 90 分六条达标判定 + 否决项在案（JSON/amis UI、链式 DSL、独立包、「压到 2 万行」）；与 DEGPL-B3 边界=不碰播放器 chrome，两线并行 | 待实施 |
