@@ -22,6 +22,14 @@ configurations.all {
 // 不引入独立 release keystore——open 版无授权校验，签名无安全意义，维护
 // 可覆盖升级优先。这样任何构建环境（有没有 key.properties）签名都一致。
 
+// ABI 目标：默认 arm64-v8a；打 32 位 TV 包时传 -PdsAbi=armeabi-v7a。
+// 老电视盒子只有 32 位 CPU，需单独出 arm32 包。此开关只影响本 app 工程，
+// 不动插件工程（插件各有自己的 abiFilters）。
+val targetAbi = (project.findProperty("dsAbi") as String?)?.takeIf {
+    it == "armeabi-v7a" || it == "arm64-v8a"
+} ?: "arm64-v8a"
+val isArm32 = targetAbi == "armeabi-v7a"
+
 android {
     namespace = "com.dsplayer.ds_player"
     compileSdk = 36
@@ -39,6 +47,30 @@ android {
             // libapp 合计 ~19MB 原样占体积）；安装时系统解压，加载性能无可感知
             // 差异，分发体积近乎减半
             useLegacyPackaging = true
+            // 强制剔除所有非目标 ABI 的 jniLibs。仅靠 ndk.abiFilters 未能
+            // 拦住依赖 AAR 自带的 librtmp-jni.so / libmediakitandroidhelper.so
+            // （实测仍在 APK 内），这里按目录整段排除。
+            // 默认目标 arm64-v8a；打 32 位 TV 包（-P dsAbi=armeabi-v7a）时反过来。
+            val abiExcludes = if (isArm32) listOf(
+                "lib/arm64-v8a/**", "**/arm64-v8a/**",
+                "lib/x86/**", "**/x86/**",
+                "lib/x86_64/**", "**/x86_64/**",
+                "lib/mips/**", "**/mips/**",
+                "lib/mips64/**", "**/mips64/**",
+                // 这两个来自 fork 的 native 依赖，无 armeabi-v7a 产物：
+                // mediakitandroidhelper 服务 MPV 插件（32 位无插件，剔除）；
+                // librtmp-jni 仅 RTMP 源用（32 位 TV 降级为不走 RTMP）。
+                "**/libmediakitandroidhelper.so",
+                "**/librtmp-jni.so",
+            ) else listOf(
+                "lib/armeabi-v7a/**", "**/armeabi-v7a/**",
+                "lib/x86/**", "**/x86/**",
+                "lib/x86_64/**", "**/x86_64/**",
+                "lib/mips/**", "**/mips/**",
+                "lib/mips64/**", "**/mips64/**",
+            )
+            // so 剔除表：mpv/ffmpeg/qjs/fjs 系列全平台不随本体（走插件），
+            // 叠加按 ABI 目标的剔除。
             excludes += setOf(
                 "**/libmpv.so",
                 "**/libavcodec.so",
@@ -52,26 +84,9 @@ android {
                 // plugin_ffmpeg 插件跨包 System.load 提供，未装插件自动回落官方解码路径）
                 "**/libffmpegJNI.so",
                 "**/libmedia_kit_native_event_loop.so",
-                // drpy3 源运行时（hosts/fjs/APK接入指南.md §2 方式 A）：fjs 引擎
-                // so 由「fjs 插件 APK」跨包 dlopen 提供（同 plugin_qjs 模式），
-                // 本体仅保留 frb Dart 层（零 native 体积）。桌面 Windows 不走
-                // 此剔除，fjs.dll 由 cargokit 正常编入 exe 目录。
+                // drpy3 源运行时：fjs 引擎 so 由「fjs 插件 APK」跨包 dlopen 提供
                 "**/libfjs.so",
-                // 只交付 64 位包：强制剔除所有非 arm64-v8a 的 jniLibs。
-                // 仅靠 defaultConfig.ndk.abiFilters 未能拦住依赖项 AAR 自带的
-                // librtmp-jni.so / libmediakitandroidhelper.so（实测仍在 APK 内），
-                // 这里按目录整段排除。
-                "lib/armeabi-v7a/**",
-                "lib/x86/**",
-                "lib/x86_64/**",
-                "lib/mips/**",
-                "lib/mips64/**",
-                "**/armeabi-v7a/**",
-                "**/x86/**",
-                "**/x86_64/**",
-                "**/mips/**",
-                "**/mips64/**",
-            )
+            ) + abiExcludes
         }
     }
     ndkVersion = flutter.ndkVersion
@@ -102,8 +117,8 @@ android {
         versionName = flutter.versionName
         // 资源语言限定（docs/infra/APK-SIZE-20MB.md §4.3 微优化）
         resourceConfigurations += setOf("zh", "en")
-        // 只打 64 位：用户要求单 arm64-v8a 包（其他 ABI 的 so 不进包）
-        ndk { abiFilters.add("arm64-v8a") }
+        // 默认单 arm64-v8a 包；老电视盒子传 -PdsAbi=armeabi-v7a 出 32 位包
+        ndk { abiFilters.add(targetAbi) }
     }
 
     buildTypes {
