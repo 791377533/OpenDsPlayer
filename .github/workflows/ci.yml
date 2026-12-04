@@ -5,6 +5,8 @@
 name: CI
 
 on:
+  # 手动触发入口：fork 仓库的 PR 事件在部分设置下不落 runs，出包前可手动跑一次
+  workflow_dispatch:
   push:
     branches: [master]
   pull_request:
