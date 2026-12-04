@@ -1,5 +1,6 @@
 # 发版流水线：推 tag v*（须与 pubspec version 一致）或手动 workflow_dispatch。
-# 产物与 docs/RELEASE.md 手工出包完全同参：APK×3 ABI + MPV 插件 APK + Windows 7z + SHA256SUMS。
+# 产物：本体单 arm64-v8a APK（app/build.gradle.kts 已锁 abiFilters，勿加 --split-per-abi）
+#       + MPV 插件 APK + Windows 7z + SHA256SUMS。
 # 回归门禁（analyze/test）在 windows job——测试套件是 Windows 原生（QJS 桥/平台语义用例），
 # OS 时区经 Set-TimeZone 钉 +08:00（EPG 时区用例按开发机口径；勿用 TZ 环境变量，CRT 不认 IANA 名）。
 # build/symbols*（混淆符号映射表）只留在 runner，绝不进 artifact / Release（RELEASE.md 铁律）。
@@ -67,6 +68,7 @@ jobs:
           echo "mpv_ver=$mpv_ver" >> "$GITHUB_OUTPUT"
 
       - name: 注入 debug keystore（本体 signingConfigs.debug 与插件 convention 共用 ~/.android/debug.keystore）
+        id: ks
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
@@ -89,37 +91,45 @@ jobs:
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
           fi
           # 指纹自证：应与维护者本机 debug.keystore 一致（发布说明/RELEASE.md 可查）
-          keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null \
-            | grep -E "Alias name|SHA256:" | head -4
+          ks_sha="$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null \
+            | grep 'SHA256:' | head -1 | sed 's/.*SHA256: *//' | tr -d ' :' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$ks_sha" ]; then echo "::error::无法读取 keystore 指纹"; exit 1; fi
+          echo "sha=$ks_sha" >> "$GITHUB_OUTPUT"
+          echo "注入 keystore SHA-256: $ks_sha"
 
       - name: 放开 Gradle 离线开关（仓库钉死 org.gradle.offline=true，仅放开 CI 工作区不入库）
         run: |
           sed -i 's/^org.gradle.offline=true/org.gradle.offline=false/' android/gradle.properties ext/plugin_mpv/gradle.properties
 
-      - name: 构建本体 APK ×3 ABI（与 dev.ps1 build-release 同参）
-        run: flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/symbols --no-pub
+      - name: 构建本体 APK（app 已锁 arm64-v8a，勿加 --split-per-abi）
+        run: flutter build apk --release --obfuscate --split-debug-info=build/symbols --no-pub
 
       - name: 构建 MPV 内核插件（checkPluginVersion 闸门随构建校验版本双处一致）
         working-directory: ext/plugin_mpv
         run: bash ./gradlew assembleRelease
 
       - name: 签名自证（产物证书须与注入 keystore 同指纹，否则覆盖升级会断）
+        env:
+          KS_SHA256: ${{ steps.ks.outputs.sha }}
         run: |
           apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
           for apk in build/app/outputs/flutter-apk/app-*-release.apk \
                      ext/plugin_mpv/app/build/outputs/apk/release/app-release.apk; do
             echo "== $(basename "$apk")"
-            "$apksigner" verify --print-certs "$apk" | grep -E "SHA-256 digest" | head -2
+            "$apksigner" verify --print-certs "$apk" | grep -i "SHA-256 digest" | head -2
           done
-          # 若本体仍不对：定位 AGP 实际生成/使用的 debug.keystore（近 90 分钟新建）
-          find /home /tmp -name debug.keystore -mmin -90 2>/dev/null | head -5
+          cert="$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk \
+            | grep -i "certificate SHA-256 digest" | head -1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$cert" ]; then echo "::error::无法读取本体产物证书指纹"; exit 1; fi
+          echo "本体产物 SHA-256: $cert"
+          if [ -n "$KS_SHA256" ] && [ "$cert" != "$KS_SHA256" ]; then
+            echo "::error::本体签名与注入 keystore 不一致，覆盖升级会断"; exit 1
+          fi
 
-      - name: 收集产物（命名同 dev.ps1 build-release + RELEASE.md）
+      - name: 收集产物（单 arm64 本体 + MPV 插件，命名同 dev.ps1 + RELEASE.md）
         run: |
           mkdir -p pack/dist
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk   "pack/dist/DsPlayer-${{ steps.ver.outputs.ver }}-arm64.apk"
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "pack/dist/DsPlayer-${{ steps.ver.outputs.ver }}-arm32.apk"
-          cp build/app/outputs/flutter-apk/app-x86_64-release.apk      "pack/dist/DsPlayer-${{ steps.ver.outputs.ver }}-x86_64.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "pack/dist/DsPlayer-${{ steps.ver.outputs.ver }}-arm64.apk"
           cp ext/plugin_mpv/app/build/outputs/apk/release/app-release.apk "pack/dist/DsPlayer-MPV-kernel-plugin-${{ steps.ver.outputs.mpv_ver }}-arm64.apk"
           ls -l pack/dist
 
