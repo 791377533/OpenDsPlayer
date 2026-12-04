@@ -1085,7 +1085,6 @@ class _LivePageState extends State<LivePage> {
               height: height,
               child: Obx(() {
                 final player = c.player;
-                final title = c.currentChannel.value?.name ?? '电视';
                 if (player == null) {
                   // 无内核（首播创建期）：黑底连接态占位（不可交互，播放区
                   // 尚无视图可挂）
