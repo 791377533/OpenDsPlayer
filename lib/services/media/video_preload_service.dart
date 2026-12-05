@@ -209,7 +209,8 @@ abstract final class VideoPreloadService {
     int maxSeconds = 0,
     int totalBudgetBytes = _defaultMaxBytes,
   }) async {
-    _totalBudgetBytes = totalBudgetBytes.clamp(maxBytes, _maxTotalBytes);
+    _totalBudgetBytes =
+        totalBudgetBytes.clamp(maxBytes, _maxTotalBytes).toInt();
     _perEpisodeBytes = maxBytes;
     final key = cacheKey(url, headers);
     if (_warming.contains(key)) return false;
