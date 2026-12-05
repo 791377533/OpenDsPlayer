@@ -23,7 +23,8 @@ jobs:
         shell: bash
         run: |
           set +e
-          flutter analyze --no-pub > analyze-output.txt 2>&1
+          echo "DIAG_AT=$(date -u +%FT%TZ)" > analyze-output.txt
+          flutter analyze --no-pub >> analyze-output.txt 2>&1
           echo "EXIT=$?" >> analyze-output.txt
           set -e
           git config user.name "diagnose-bot"

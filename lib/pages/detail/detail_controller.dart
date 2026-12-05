@@ -864,7 +864,7 @@ class DetailController extends GetxController {
           // 源自然跑完，这里再用 20s 硬超时就是偷偷截断；HTTP 源（t4/cms）
           // 仍是 20s 快速失败（部分源上游解析接口挂 60-90s，dio 自身
           // 30s×重试会让页面无限转圈）
-          await LocalSourceLimits.runForSite(
+          await LocalSourceLimits.runForSite<T4PlayResult>(
               site,
               resolver.resolve(playUrl: playUrl, flag: playFlag),
               'play',
