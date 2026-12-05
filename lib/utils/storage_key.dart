@@ -404,6 +404,8 @@ abstract final class SettingBoxKey {
   static const String shortDramaPreload = 'shortDramaPreload';
   /// 短剧预载时长上限（分钟）：当前集已知时长不超档位才预载，默认 15
   static const String shortDramaPreloadMinutes = 'shortDramaPreloadMinutes';
+  /// 短剧预载缓存大小上限（MB）：预载缓存总量触及即淘汰最旧的，默认 2048
+  static const String shortDramaPreloadMaxMb = 'shortDramaPreloadMaxMb';
 
   /// 刷剧模式入口总开关（docs/ui/BINGE-WATCH-DESIGN.md §3.5）：默认开，
   /// 关 = 详情页胶囊与播放器面板条目全部隐藏（已进入的会话不受影响）
