@@ -671,6 +671,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       return LayoutBuilder(
         builder: (context, cons) {
           Widget board() => EpisodeBoard(
+            cachedIndices: c.cachedIndicesForLine(lineIndex),
             episodes: episodes,
             currentIndex: lineIndex == c.lineIndex.value ? episodeIndex : -1,
             onSelected: (i) => c.playEpisode(lineIndex, i),
@@ -855,6 +856,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               }
               if (epsNow.isEmpty) return const EmptyState('暂无选集');
               return EpisodeBoard(
+                cachedIndices: c.cachedIndicesForLine(displayLine),
                 episodes: epsNow,
                 // 预览非播放线路时不高亮错位的「当前集」（-1 对组件安全）
                 currentIndex: displayLine == c.lineIndex.value

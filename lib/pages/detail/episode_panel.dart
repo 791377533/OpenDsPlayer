@@ -31,6 +31,7 @@ class EpisodeGrid extends StatefulWidget {
     this.onLineChanged,
     this.orderReversed = false,
     this.onToggleOrder,
+    this.cachedIndices = const <int>{},
   });
 
   final List<T4Episode> episodes;
@@ -39,6 +40,9 @@ class EpisodeGrid extends StatefulWidget {
   final List<T4PlayLine>? lines;
   final int? currentLine;
   final ValueChanged<int>? onLineChanged;
+
+  /// 已缓存未播的集索引（短剧预载命中），选集格标绿
+  final Set<int> cachedIndices;
 
   /// 选集列表「显示」顺序（宿主 controller 持有）：仅翻本列表排版，
   /// 不影响播放方向。playPrev / playNext / 自动连播恒按集号由小到大，
@@ -140,6 +144,9 @@ List<int> episodeSliceIndices(
   return slice;
 }
 
+/// 短剧预载「已缓存未播」标记色：选集格绿字 + 右上角绿点
+const _cachedGreen = Color(0xFF00E676);
+
 /// 选集格（EpisodeGrid/EpisodeSliverView 共用）
 Widget buildEpisodeTile(
   BuildContext context,
@@ -148,7 +155,15 @@ Widget buildEpisodeTile(
   required bool selected,
   required VoidCallback onTap,
   bool autofocus = false,
+  bool cached = false,
 }) {
+  // 已缓存未播：绿底浅色 + 绿字 + 右上角绿点，与「已播/选中」蓝主色区分；
+  // 选中态仍优先用主色，避免当前集与待播缓存混淆。
+  final tileColor = selected
+      ? cs.primary
+      : cached
+          ? _cachedGreen.withValues(alpha: 0.18)
+          : Colors.grey.withValues(alpha: 0.18);
   // TV 焦点接入（详情/弹层两形态共用此函数，一处覆盖）：焦点视觉 + OK
   // 选集；触摸形态无键盘源零影响
   return DsFocusable(
@@ -156,24 +171,47 @@ Widget buildEpisodeTile(
     autofocus: autofocus,
     borderRadius: 7,
     child: Material(
-      color: selected ? cs.primary : Colors.grey.withValues(alpha: 0.18),
+      color: tileColor,
       borderRadius: BorderRadius.circular(7),
       child: InkWell(
         borderRadius: BorderRadius.circular(7),
         onTap: onTap,
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 5),
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                color: selected ? cs.onPrimary : AppColors.text2,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: selected
+                        ? cs.onPrimary
+                        : cached
+                            ? _cachedGreen
+                            : AppColors.text2,
+                  ),
+                ),
               ),
             ),
-          ),
+            // 已缓存未播：右上角小绿点，哪怕在深/浅主题下都能一眼识别
+            if (cached && !selected)
+              Positioned(
+                right: 3,
+                top: 3,
+                child: Container(
+                  width: 4,
+                  height: 4,
+                  decoration: const BoxDecoration(
+                    color: _cachedGreen,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     ),
@@ -436,6 +474,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
             name: widget.episodes[slice[i]].name,
             selected: slice[i] == widget.currentIndex,
             onTap: () => widget.onSelected(slice[i]),
+            cached: widget.cachedIndices.contains(slice[i]),
             // 横屏详情进页焦点落选集首格（评估拍板：消除「第一下方向键
             // 盲走」）；数据到达首格 mount 时触发，element 复用不重复抢
             autofocus: i == 0 && isLandscapeUiForm,
@@ -463,6 +502,7 @@ class EpisodeBoard extends StatefulWidget {
     this.onLineChanged,
     this.orderReversed = false,
     this.onToggleOrder,
+    this.cachedIndices = const <int>{},
   });
 
   final List<T4Episode> episodes;
@@ -473,6 +513,9 @@ class EpisodeBoard extends StatefulWidget {
   final ValueChanged<int>? onLineChanged;
   final bool orderReversed;
   final VoidCallback? onToggleOrder;
+
+  /// 已缓存未播的集索引（短剧预载命中），选集格标绿
+  final Set<int> cachedIndices;
 
   @override
   State<EpisodeBoard> createState() => _EpisodeBoardState();
@@ -614,6 +657,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
               name: widget.episodes[slice[i]].name,
               selected: slice[i] == widget.currentIndex,
               onTap: () => widget.onSelected(slice[i]),
+              cached: widget.cachedIndices.contains(slice[i]),
             ),
           );
           }),
@@ -667,6 +711,7 @@ Future<void> showEpisodePanel(
               ),
               const SizedBox(height: 8),
               EpisodeGrid(
+                cachedIndices: c.cachedIndicesForLine(c.displayLine),
                 episodes: line.episodes,
                 // 预览非播放线路时不高亮错位的「当前集」（-1 安全）
                 currentIndex: c.displayLine == c.lineIndex.value
@@ -772,6 +817,7 @@ class _BingeEpisodeSheetState extends State<_BingeEpisodeSheet> {
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
                       children: [
                         EpisodeGrid(
+                          cachedIndices: c.cachedIndicesForLine(c.displayLine),
                           episodes: line.episodes,
                           // 预览非播放线路时不高亮错位的「当前集」（-1 安全）
                           currentIndex: c.displayLine == c.lineIndex.value

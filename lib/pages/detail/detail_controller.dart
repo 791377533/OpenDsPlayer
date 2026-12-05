@@ -624,6 +624,21 @@ class DetailController extends GetxController {
   final Set<String> _prefetching = <String>{};
   bool _prefetchDraining = false;
 
+  /// 已完成字节缓存、但还没播到的集（选集面板标绿用）。
+  /// key = lineIndex:episodeIndex，与 _prefetched 同一键；Rx 让选集 UI 实时刷新。
+  /// 只在 warm 完整落盘后置位；播到该集时移除（Watching 态不再算「待播缓存」）。
+  final RxSet<String> cachedEpisodes = RxSet<String>();
+
+  bool isEpisodeCached(int line, int episode) =>
+      cachedEpisodes.contains('$line:$episode');
+
+  /// 当前线路已缓存未播的集索引（选集面板标绿）：从 line:ep 集合中筛出本线路。
+  Set<int> cachedIndicesForLine(int line) => cachedEpisodes
+      .where((k) => k.startsWith('$line:'))
+      .map((k) => int.tryParse(k.split(':').last) ?? -1)
+      .where((i) => i >= 0)
+      .toSet();
+
   /// 开播后启动/续跑串行预取队列：一次只解析一集，避免瞬间打爆源站。
   /// 队列在每轮循环里重新计算后续集，用户中途切集后自动跟到新位置。
   Future<void> _prefetchNext() async {
@@ -693,7 +708,7 @@ class DetailController extends GetxController {
       // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集。
       // 必须 await：否则队列会一边解析下一集、一边并行下载多集字节，
       // 与当前集播放抢带宽/连接（HLS 尤其明显，表现为正片转圈）。
-      if (Pref.shortDramaPreload) await _preloadBytes(result, episode);
+      if (Pref.shortDramaPreload) await _preloadBytes(result, episode, key);
     } catch (_) {
       // 预取失败静默：真切到该集时走正常解析
     }
@@ -702,7 +717,8 @@ class DetailController extends GetxController {
   /// 短剧预载：把解析出的直链字节落盘。时长限制按集生效：
   /// m3u8 由清单 EXTINF 判定；渐进流用 HEAD 的 Content-Length 做预算过滤。
   /// 总预算按剩余集数放大，使「后面所有在档位内的集」都能留住。
-  Future<void> _preloadBytes(T4PlayResult result, int fromEpisode) async {
+  Future<void> _preloadBytes(
+      T4PlayResult result, int fromEpisode, String key) async {
     if (!Pref.shortDramaPreload) return;
     if (result.type != PlayType.direct || !result.url.startsWith('http')) return;
     final limit = Pref.shortDramaPreloadMinutes;
@@ -712,13 +728,19 @@ class DetailController extends GetxController {
     final within = await VideoPreloadService.withinBudget(
         result.url, result.headers, perEpisode);
     if (!within) return;
-    await VideoPreloadService.warm(
+    final ok = await VideoPreloadService.warm(
       result.url,
       result.headers,
       maxBytes: perEpisode,
       maxSeconds: limit * 60,
       totalBudgetBytes: total,
     );
+    // 完整落盘才标记，选集面板据此把「已缓存未播」的集标绿
+    if (ok &&
+        VideoPreloadService.isReady(result.url, result.headers) &&
+        lineIndex.value.toString() == key.split(':').first) {
+      cachedEpisodes.add(key);
+    }
   }
 
   /// 命中预载缓存：把播放 URL 换成回环代理（请求头由代理注入播放器不可见），
@@ -878,6 +900,8 @@ class DetailController extends GetxController {
       // 解析窗口（最长 20s）是快进快出退出的高发段：迟到结果不再起播
       if (_closed) return;
       _prefetched.remove(prefetchKey);
+      // 正在播的集不再算「已缓存未播」，选集面板去掉它的绿标
+      cachedEpisodes.remove(prefetchKey);
 
       // 嗅探：parse=1 页面地址、或直链解析后仍非 http 的源内标识（如 co_xxx）
       if (result.type == PlayType.sniff ||
@@ -1380,6 +1404,7 @@ class DetailController extends GetxController {
     clearDrpy3SegCache();
     _prefetched.clear();
     _prefetching.clear();
+    cachedEpisodes.clear();
     // 音乐接管态随片/源失效：audioTakeover 卡 true 时播放区永远显示封面
     // 不渲染内核（「没法播」的视觉根因）；接管中的旧队列属旧 vod，即行
     // 终止（新片/源为音乐源时会在接管时重建队列）
