@@ -688,7 +688,7 @@ class DetailController extends GetxController {
       }
       _prefetched[key] = result;
       // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集
-      if (Pref.shortDramaPreload) unawaited(_preloadBytes(result));
+      if (Pref.shortDramaPreload) unawaited(_preloadBytes(result, episode));
     } catch (_) {
       // 预取失败静默：真切到该集时走正常解析
     }
@@ -697,12 +697,12 @@ class DetailController extends GetxController {
   /// 短剧预载：把解析出的直链字节落盘。时长限制按集生效：
   /// m3u8 由清单 EXTINF 判定；渐进流用 HEAD 的 Content-Length 做预算过滤。
   /// 总预算按剩余集数放大，使「后面所有在档位内的集」都能留住。
-  Future<void> _preloadBytes(T4PlayResult result) async {
+  Future<void> _preloadBytes(T4PlayResult result, int fromEpisode) async {
     if (!Pref.shortDramaPreload) return;
     if (result.type != PlayType.direct || !result.url.startsWith('http')) return;
     final limit = Pref.shortDramaPreloadMinutes;
     final perEpisode = VideoPreloadService.maxBytesForMinutes(limit);
-    final remaining = playSequence().length - episodeIndex.value - 1;
+    final remaining = playSequence().length - fromEpisode - 1;
     final total = perEpisode * (remaining > 0 ? remaining : 1);
     final within = await VideoPreloadService.withinBudget(
         result.url, result.headers, perEpisode);
