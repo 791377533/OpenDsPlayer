@@ -388,6 +388,7 @@ class DetailController extends GetxController {
     super.onInit();
     NetSpeedMonitor.start();
     BackgroundPlay.startIfEnabled();
+    VideoPreloadService.addCacheListener(_onPreloadCacheChanged);
     // 定时关闭服务回调注入（全局单例，DetailController 存续期间有效）：
     // pause/isPlaying 直接走当前内核实例（静态 currentKernel 只有 Exo
     // 赋值，MPV 走静态通道恒 null——真机实测到点暂停失效），
@@ -624,6 +625,22 @@ class DetailController extends GetxController {
   final Set<String> _prefetching = <String>{};
   bool _prefetchDraining = false;
 
+  /// 每集字节缓存尝试次数：解析成功但下载失败（超时/超预算）的集需要重试，
+  /// 否则选集面板永远灰着那一格（用户反馈「跳跃式缓存」）。设上限防死循环。
+  final Map<String, int> _byteAttempts = <String, int>{};
+  static const int _maxByteAttempts = 3;
+  /// 上次观察到的缓存代际：clearCache/_evict 删字节后 generation 递增，
+  /// 据此清掉失效的绿标与重试计数，让被淘汰的集重新进入预载队列。
+  int _seenCacheGeneration = 0;
+
+  /// 缓存被清/淘汰时由 VideoPreloadService 回调：立即重启预载队列。
+  /// 队列内部有 _prefetchDraining 防重入，淘汰发生在队列内时本次回调会被挡住、
+  /// 由循环下一轮的 generation 检查接管；手动清缓存（队列已停）时能真正重启。
+  void _onPreloadCacheChanged() {
+    if (_closed) return;
+    unawaited(_prefetchNext());
+  }
+
   /// 已完成字节缓存、但还没播到的集（选集面板标绿用）。
   /// key = lineIndex:episodeIndex，与 _prefetched 同一键；Rx 让选集 UI 实时刷新。
   /// 只在 warm 完整落盘后置位；播到该集时移除（Watching 态不再算「待播缓存」）。
@@ -647,6 +664,27 @@ class DetailController extends GetxController {
     _prefetchDraining = true;
     try {
       while (true) {
+        // 缓存被清/被淘汰后 generation 递增：清掉失效的绿标与重试计数，
+        // 让这些集重新进入队列。否则用户清缓存后队列误以为「都处理完了」，
+        // 再也不往后预载（清图片缓存重启 controller 才恢复的现象即源于此）。
+        final gen = VideoPreloadService.cacheGeneration;
+        if (gen != _seenCacheGeneration) {
+          _seenCacheGeneration = gen;
+          // 只处理「字节已不在」的集：移掉绿标、重置其失败计数（它曾成功过，
+          // 是淘汰/清理导致字节丢失，应当重新缓存），并丢弃解析缓存让它
+          // 重新解析（直链可能已刷新）。曾失败但从未成功的集不动计数，
+          // 避免坏源借淘汰无限重试。
+          for (final k in _prefetched.keys.toList()) {
+            final r = _prefetched[k]!;
+            if (!VideoPreloadService.isReady(r.url, r.headers)) {
+              // 曾成功缓存（绿标在）→ 淘汰/清理导致字节丢失，允许重新缓存
+              final wasCached = cachedEpisodes.contains(k);
+              cachedEpisodes.remove(k);
+              if (wasCached) _byteAttempts[k] = 0;
+              _prefetched.remove(k); // 直链可能已刷新，重新解析
+            }
+          }
+        }
         final lineIdx = lineIndex.value;
         if (lineIdx >= lines.length) break;
         final seq = playSequence();
@@ -656,7 +694,19 @@ class DetailController extends GetxController {
         int? episode;
         for (final ep in seq.skip(pos + 1)) {
           final k = '$lineIdx:$ep';
-          if (!_prefetched.containsKey(k) && !_prefetching.contains(k)) {
+          if (_prefetching.contains(k)) continue;
+          final cached = _prefetched[k];
+          if (cached == null) {
+            // 尚未解析 → 需要预取
+            key = k;
+            episode = ep;
+            break;
+          }
+          // 已解析但字节未落盘（上次下载失败/被淘汰）→ 有限次重试，
+          // 补齐被跳过的集；超过上限放弃，避免坏源导致队列死转。
+          if (Pref.shortDramaPreload &&
+              !VideoPreloadService.isReady(cached.url, cached.headers) &&
+              (_byteAttempts[k] ?? 0) < _maxByteAttempts) {
             key = k;
             episode = ep;
             break;
@@ -677,38 +727,51 @@ class DetailController extends GetxController {
 
   Future<void> _prefetchOne(int lineIdx, int episode, String key) async {
     try {
-      final line = lines[lineIdx];
-      var playUrl = line.episodes[episode].url;
-      var playFlag = line.name;
-      // merge 线路：同样先前置换真（缓存命中则零开销）
-      if (_mergeMode) {
-        final real = await _resolveMergePlayUrl(episode);
-        if (lineIdx != lineIndex.value || real == null) return;
-        playUrl = real.url;
-        playFlag = real.flag;
-      }
-      if (lineIdx != lineIndex.value) return;
-      // 预取是后台动作，预算可比前台起播更紧：本地引擎源仍跟档位走
-      //（档位是用户对「等源多久」的显式选择，后台预取不该偷偷截断它）
-      final result = await LocalSourceLimits.runForSite(
-        site,
-        resolver.resolve(playUrl: playUrl, flag: playFlag),
-        'play',
-        httpFallback: const Duration(seconds: 20),
-      );
-      if (lineIdx != lineIndex.value) return;
-      // 嗅探型（parse=1 页面地址 / 非 http 源内标识）后台做不了，不缓存
-      if (result.type == PlayType.sniff ||
-          (result.type == PlayType.direct &&
-              !result.url.startsWith('http') &&
-              result.qualities.isEmpty)) {
+      // 解析结果已有（上次解析成功但字节没下下来）→ 复用，别再打接口；
+      // 只有失败重试且字节仍不 ready 时才走到这里，重打接口纯属浪费源站。
+      T4PlayResult? result = _prefetched[key];
+      if (result == null) {
+        final line = lines[lineIdx];
+        var playUrl = line.episodes[episode].url;
+        var playFlag = line.name;
+        // merge 线路：同样先前置换真（缓存命中则零开销）
+        if (_mergeMode) {
+          final real = await _resolveMergePlayUrl(episode);
+          if (lineIdx != lineIndex.value || real == null) return;
+          playUrl = real.url;
+          playFlag = real.flag;
+        }
+        if (lineIdx != lineIndex.value) return;
+        // 预取是后台动作，预算可比前台起播更紧：本地引擎源仍跟档位走
+        //（档位是用户对「等源多久」的显式选择，后台预取不该偷偷截断它）
+        result = await LocalSourceLimits.runForSite<T4PlayResult>(
+          site,
+          resolver.resolve(playUrl: playUrl, flag: playFlag),
+          'play',
+          httpFallback: const Duration(seconds: 20),
+        );
+        if (lineIdx != lineIndex.value) return;
+        // 嗅探型（parse=1 页面地址 / 非 http 源内标识）后台做不了，不缓存
+        if (result.type == PlayType.sniff ||
+            (result.type == PlayType.direct &&
+                !result.url.startsWith('http') &&
+                result.qualities.isEmpty)) {
+          return;
+        }
+        _prefetched[key] = result;
+      } else if (lineIdx != lineIndex.value) {
+        return;
+      } else if (VideoPreloadService.isReady(result.url, result.headers)) {
+        // 字节已就绪（别的路径刚下好）：无需重试
         return;
       }
-      _prefetched[key] = result;
       // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集。
       // 必须 await：否则队列会一边解析下一集、一边并行下载多集字节，
       // 与当前集播放抢带宽/连接（HLS 尤其明显，表现为正片转圈）。
-      if (Pref.shortDramaPreload) await _preloadBytes(result, episode, key);
+      if (Pref.shortDramaPreload) {
+        _byteAttempts[key] = (_byteAttempts[key] ?? 0) + 1;
+        await _preloadBytes(result, episode, key);
+      }
     } catch (_) {
       // 预取失败静默：真切到该集时走正常解析
     }
@@ -724,12 +787,14 @@ class DetailController extends GetxController {
     if (result.type != PlayType.direct || !result.url.startsWith('http')) return;
     final limit = Pref.shortDramaPreloadMinutes;
     // 总预算 = 用户设置的缓存大小上限（MB→字节），不再按剩余集数放大。
-    // 这样「时长门槛满足的集」仍会往后预载，但总量触碰上限即淘汰最旧的。
+    // 触碰上限即 _evict 淘汰最旧的，形成滚动窗口（无需用户手动清理）。
     final total = Pref.shortDramaPreloadMaxMb * 1024 * 1024;
-    // 单集预算不得高于缓存上限，否则 warm() 的 clamp 下限会把总量抬上去、
-    // 突破用户设的上限（时长上限很大 + 缓存上限很小的组合）。
-    final perEpisode = VideoPreloadService.maxBytesForMinutes(limit);
-    final effPerEpisode = perEpisode > total ? total : perEpisode;
+    // 单集预算 = 缓存上限本身。旧实现用「时长上限×4MB/分钟」（15分钟档仅
+    // 60MB），1080p 短剧单集常超 60MB → withinBudget 直接跳过 → 选集面板
+    // 跳跃式发灰（166/167 绿、168 灰…）。既有总量上限兜底，单集不必再卡
+    // 小阈值；只有超过整个缓存上限的异常大文件才跳过。m3u8 仍由 EXTINF
+    // 时长判定（maxSeconds）拦截超档位的集。
+    final effPerEpisode = total;
     final within = await VideoPreloadService.withinBudget(
         result.url, result.headers, effPerEpisode);
     if (!within) return;
@@ -3026,6 +3091,7 @@ class DetailController extends GetxController {
     // 的 _startPlay 复活播放（见 _closed 注释）
     _closed = true;
     _record();
+    VideoPreloadService.removeCacheListener(_onPreloadCacheChanged);
     _disarmFirstFrameWatch(); // 宿主销毁：在飞 watchdog 一并取消
     _dsWorker?.dispose();
     _musicIndexWorker?.dispose();
