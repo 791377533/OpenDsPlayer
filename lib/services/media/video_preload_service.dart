@@ -30,6 +30,26 @@ abstract final class VideoPreloadService {
   static HttpServer? _server;
   static Future<int>? _starting;
 
+  /// 缓存代际：每次 clearCache()/淘汰实际删文件时递增。
+  /// DetailController 据此感知「磁盘字节已不在」，清掉内存里的 _prefetched/
+  /// cachedEpisodes 标记并重新触发预载队列——否则清缓存/淘汰后队列误以为
+  /// 所有集都处理完了，再也不往后缓存（用户表现的「清除后不恢复」）。
+  static int cacheGeneration = 0;
+
+  /// 缓存变化（清理/淘汰）后的监听者：详情页据此立即重启预载队列，
+  /// 不必等下次起播/切集。注册方在 dispose 时务必注销。
+  static final Set<void Function()> _cacheListeners = <void Function()>{};
+  static void addCacheListener(void Function() l) => _cacheListeners.add(l);
+  static void removeCacheListener(void Function() l) =>
+      _cacheListeners.remove(l);
+  static void _notifyCacheChanged() {
+    for (final l in _cacheListeners.toList()) {
+      try {
+        l();
+      } catch (_) {}
+    }
+  }
+
   /// 缓存根目录。单测未跑 main() 时 tmpDirPath 未初始化，落系统临时目录。
   static String get cacheRoot {
     try {
@@ -167,6 +187,10 @@ abstract final class VideoPreloadService {
           entity.deleteSync();
         } catch (_) {}
       }
+    }
+    if (freed > 0) {
+      cacheGeneration++;
+      _notifyCacheChanged();
     }
     return freed;
   }
@@ -332,13 +356,20 @@ abstract final class VideoPreloadService {
         .toList()
       ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
     var total = files.fold<int>(0, (sum, f) => sum + f.lengthSync());
+    var evicted = false;
     for (final f in files) {
       if (total <= _totalBudgetBytes) break;
       total -= f.lengthSync();
       _removeSidecars(f);
       try {
         f.deleteSync();
+        evicted = true;
       } catch (_) {}
+    }
+    // 淘汰删了文件 → 代际+1，让 UI/队列同步清掉这些集的绿标并续跑预载。
+    if (evicted) {
+      cacheGeneration++;
+      _notifyCacheChanged();
     }
   }
 
