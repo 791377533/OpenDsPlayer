@@ -651,6 +651,9 @@ class DetailController extends GetxController {
         _prefetching.add(key);
         await _prefetchOne(lineIdx, episode, key);
         _prefetching.remove(key);
+        // 让出带宽给当前集：一集完整落盘后稍歇一会再预下一集，
+        // 避免长时间占满上行/下行连接导致正片反复缓冲。
+        await Future.delayed(const Duration(seconds: 3));
       }
     } finally {
       _prefetchDraining = false;
@@ -687,8 +690,10 @@ class DetailController extends GetxController {
         return;
       }
       _prefetched[key] = result;
-      // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集
-      if (Pref.shortDramaPreload) unawaited(_preloadBytes(result, episode));
+      // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集。
+      // 必须 await：否则队列会一边解析下一集、一边并行下载多集字节，
+      // 与当前集播放抢带宽/连接（HLS 尤其明显，表现为正片转圈）。
+      if (Pref.shortDramaPreload) await _preloadBytes(result, episode);
     } catch (_) {
       // 预取失败静默：真切到该集时走正常解析
     }
