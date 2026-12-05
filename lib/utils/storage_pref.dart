@@ -1483,11 +1483,28 @@ abstract final class Pref {
       _setting.put(SettingBoxKey.shortDramaPreload, v);
 
   /// 短剧预载时长上限（分钟）：当前集时长不超档位才预载，默认 15
-  static int get shortDramaPreloadMinutes =>
-      _setting.get(SettingBoxKey.shortDramaPreloadMinutes, defaultValue: 15);
+  /// 范围 1–600（设置页可输入任意数字）
+  static int get shortDramaPreloadMinutes {
+    final v = (_setting.get(SettingBoxKey.shortDramaPreloadMinutes,
+                defaultValue: 15) as num)
+            .toInt();
+    return v.clamp(1, 600).toInt();
+  }
 
   static set shortDramaPreloadMinutes(int v) =>
-      _setting.put(SettingBoxKey.shortDramaPreloadMinutes, v);
+      _setting.put(SettingBoxKey.shortDramaPreloadMinutes, v.clamp(1, 600));
+
+  /// 短剧预载缓存大小上限（MB）：缓存总量触及即淘汰最旧的，默认 2048（2GB）
+  /// 范围 100–20480（100MB–20GB，设置页可输入任意数字）
+  static int get shortDramaPreloadMaxMb {
+    final v = (_setting.get(SettingBoxKey.shortDramaPreloadMaxMb,
+                defaultValue: 2048) as num)
+            .toInt();
+    return v.clamp(100, 20480).toInt();
+  }
+
+  static set shortDramaPreloadMaxMb(int v) =>
+      _setting.put(SettingBoxKey.shortDramaPreloadMaxMb, v.clamp(100, 20480));
 
   /// 刷剧模式入口总开关（docs/ui/BINGE-WATCH-DESIGN.md §3.5），默认开
   static bool get bingeEnabled =>

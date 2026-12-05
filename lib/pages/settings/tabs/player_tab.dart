@@ -73,22 +73,52 @@ class _PlayerTabState extends State<PlayerTab> {
     _probePlugin();
   }
 
-  Future<void> _showPreloadMinutesDialog() async {
+  /// 可输入数字的通用对话框（时长上限 / 缓存大小上限共用）。
+  /// 输入非法或超范围时按边界 clamp，不留空值。
+  Future<void> _showNumberDialog({
+    required String title,
+    required String unit,
+    required int current,
+    required int min,
+    required int max,
+    required ValueChanged<int> onSaved,
+  }) async {
+    final ctrl = TextEditingController(text: '$current');
     final picked = await showDialog<int>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('预载时长上限'),
-        children: [
-          for (final m in const <int>[5, 10, 15, 20, 30])
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, m),
-              child: Text('$m 分钟'),
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: '$unit（$min–$max）',
+            border: const OutlineInputBorder(),
+          ),
+          onSubmitted: (_) => Navigator.pop(
+            ctx,
+            (int.tryParse(ctrl.text.trim()) ?? current).clamp(min, max),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              ctx,
+              (int.tryParse(ctrl.text.trim()) ?? current).clamp(min, max),
             ),
+            child: const Text('确定'),
+          ),
         ],
       ),
     );
+    ctrl.dispose();
     if (!mounted || picked == null) return;
-    Pref.shortDramaPreloadMinutes = picked;
+    onSaved(picked);
     setState(() {});
   }
 
@@ -353,11 +383,36 @@ class _PlayerTabState extends State<PlayerTab> {
           ListTile(
             dense: true,
             title: const Text('预载时长上限', style: TextStyle(fontSize: 13)),
-            subtitle: const Text('当前集和下一集都需短于这个时间',
+            subtitle: const Text('每集时长需短于这个时间才缓存（1–600 分钟，可输入）',
                 style: TextStyle(fontSize: 11)),
             trailing: TextButton(
-              onPressed: _showPreloadMinutesDialog,
+              onPressed: () => _showNumberDialog(
+                title: '预载时长上限',
+                unit: '分钟',
+                current: Pref.shortDramaPreloadMinutes,
+                min: 1,
+                max: 600,
+                onSaved: (v) => Pref.shortDramaPreloadMinutes = v,
+              ),
               child: Text('${Pref.shortDramaPreloadMinutes} 分钟'),
+            ),
+          ),
+          ListTile(
+            dense: true,
+            title: const Text('缓存大小上限', style: TextStyle(fontSize: 13)),
+            subtitle: const Text('缓存总量触及即淘汰最旧的集（100–20480 MB，可输入）',
+                style: TextStyle(fontSize: 11)),
+            trailing: TextButton(
+              onPressed: () => _showNumberDialog(
+                title: '缓存大小上限',
+                unit: 'MB',
+                current: Pref.shortDramaPreloadMaxMb,
+                min: 100,
+                max: 20480,
+                onSaved: (v) => Pref.shortDramaPreloadMaxMb = v,
+              ),
+              child:
+                  Text('${Pref.shortDramaPreloadMaxMb} MB'),
             ),
           ),
           ListTile(

@@ -275,6 +275,9 @@ abstract class PlayerKernel extends GetxController {
   final RxBool controlsLock = false.obs;
   final RxBool isFullScreen = false.obs;
   final RxBool isSeeking = false.obs;
+  /// 当前集是否命中短剧预载缓存（整集已落盘本机）——进度条整条标绿用。
+  /// 由宿主起播时按最终播放 URL 是否走本机回环代理置位，每次起播重算。
+  final RxBool isFullyCached = false.obs;
   Duration? seekToPos;
   bool hasToasted = false;
   final RxBool isVertical = false.obs;

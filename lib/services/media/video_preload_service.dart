@@ -19,8 +19,9 @@ import 'package:ds_player/utils/path_utils.dart' show tmpDirPath;
 ///   命中前不替用户做流量决策；本服务不新增任何 pub 依赖。
 abstract final class VideoPreloadService {
   static const int _defaultMaxBytes = 96 * 1024 * 1024;
-  /// 多集预载时的总预算上限（2GB），防止极端集数把磁盘吃满。
-  static const int _maxTotalBytes = 2 * 1024 * 1024 * 1024;
+  /// 多集预载硬上限（20GB）——真正的总量闸门是用户在设置页填的
+  /// 「缓存大小上限」（Pref.shortDramaPreloadMaxMb），这里只做兜底防溢出。
+  static const int _maxTotalBytes = 20 * 1024 * 1024 * 1024;
   /// 当前批次预算，由 warm() 写入，_evict()/_passthrough() 读取。
   static int _totalBudgetBytes = _defaultMaxBytes;
   static int _perEpisodeBytes = _defaultMaxBytes;
@@ -58,8 +59,9 @@ abstract final class VideoPreloadService {
   }
 
   /// 时长上限 → 单集预载字节预算（4MB/分钟 ≈ 0.5 Mbps 的短剧档）。
+  /// 上限放宽到 600 分钟（10 小时），跟随设置页可输入的分钟数。
   static int maxBytesForMinutes(int minutes) {
-    final m = minutes.clamp(1, 60);
+    final m = minutes.clamp(1, 600);
     return m * 4 * 1024 * 1024;
   }
 
@@ -68,7 +70,7 @@ abstract final class VideoPreloadService {
     required int currentSeconds,
     required int limitMinutes,
   }) {
-    final limit = limitMinutes.clamp(1, 60);
+    final limit = limitMinutes.clamp(1, 600);
     return currentSeconds > 0 && currentSeconds <= limit * 60;
   }
 

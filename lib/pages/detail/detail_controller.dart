@@ -716,22 +716,27 @@ class DetailController extends GetxController {
 
   /// 短剧预载：把解析出的直链字节落盘。时长限制按集生效：
   /// m3u8 由清单 EXTINF 判定；渐进流用 HEAD 的 Content-Length 做预算过滤。
-  /// 总预算按剩余集数放大，使「后面所有在档位内的集」都能留住。
+  /// 缓存总量由用户在设置页填的「缓存大小上限」硬卡——到达上限后
+  /// VideoPreloadService._evict 按最旧优先淘汰，不会无限往后缓存。
   Future<void> _preloadBytes(
       T4PlayResult result, int fromEpisode, String key) async {
     if (!Pref.shortDramaPreload) return;
     if (result.type != PlayType.direct || !result.url.startsWith('http')) return;
     final limit = Pref.shortDramaPreloadMinutes;
+    // 总预算 = 用户设置的缓存大小上限（MB→字节），不再按剩余集数放大。
+    // 这样「时长门槛满足的集」仍会往后预载，但总量触碰上限即淘汰最旧的。
+    final total = Pref.shortDramaPreloadMaxMb * 1024 * 1024;
+    // 单集预算不得高于缓存上限，否则 warm() 的 clamp 下限会把总量抬上去、
+    // 突破用户设的上限（时长上限很大 + 缓存上限很小的组合）。
     final perEpisode = VideoPreloadService.maxBytesForMinutes(limit);
-    final remaining = playSequence().length - fromEpisode - 1;
-    final total = perEpisode * (remaining > 0 ? remaining : 1);
+    final effPerEpisode = perEpisode > total ? total : perEpisode;
     final within = await VideoPreloadService.withinBudget(
-        result.url, result.headers, perEpisode);
+        result.url, result.headers, effPerEpisode);
     if (!within) return;
     final ok = await VideoPreloadService.warm(
       result.url,
       result.headers,
-      maxBytes: perEpisode,
+      maxBytes: effPerEpisode,
       maxSeconds: limit * 60,
       totalBudgetBytes: total,
     );
@@ -2241,6 +2246,10 @@ class DetailController extends GetxController {
       upstream: currentPlayResult.value?.rawUrl,
     );
     final plPlayer = player!;
+    // 当前集是否命中短剧预载缓存：命中则走本机回环代理（/vp/ 路径），
+    // 进度条据此把整条标绿（用户口径「已缓存就整条绿」）。每次起播重算。
+    plPlayer.isFullyCached.value =
+        url.startsWith('http://127.0.0.1:') && url.contains('/vp/');
     // 视频互斥（docs/music/MUSIC-PLAYER-DESIGN.md §三）：视频起播让渡音频焦点，
     // 返回不自动恢复
     if (Get.isRegistered<MusicController>()) {

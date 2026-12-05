@@ -11,6 +11,8 @@ name: Android 64-bit Build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [build/multi-episode-preload]
 
 concurrency:
   group: android-build-${{ github.ref }}
