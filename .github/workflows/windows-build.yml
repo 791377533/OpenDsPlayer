@@ -7,6 +7,8 @@ name: Windows x64 Build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [build/multi-episode-preload]
 
 concurrency:
   group: windows-build-${{ github.ref }}
