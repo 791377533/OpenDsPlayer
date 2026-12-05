@@ -616,29 +616,60 @@ class DetailController extends GetxController {
     return target;
   }
 
-  /// 预解析下一集缓存（移植老三影视 drama_page 的预取思路）：本集开播后
-  /// 提前请求下一集解析接口，切集命中时跳过 resolver.resolve 省解析等待。
-  /// 仅缓存直连型结果——嗅探型要开 WebView 无法后台预取
-  T4PlayResult? _prefetched;
-  String? _prefetchKey;
+  /// 预解析缓存（移植老三影视 drama_page 的预取思路）：本集开播后
+  /// 依次预取播放序列中后面所有集，切集命中时跳过 resolver.resolve。
+  /// 短剧预载在解析产物落袋后再拉视频字节；嗅探型无法后台预取，跳过。
+  /// key = lineIndex:episodeIndex，保留多集结果供后续切集直接命中。
+  final Map<String, T4PlayResult> _prefetched = <String, T4PlayResult>{};
+  final Set<String> _prefetching = <String>{};
+  bool _prefetchDraining = false;
 
+  /// 开播后启动/续跑串行预取队列：一次只解析一集，避免瞬间打爆源站。
+  /// 队列在每轮循环里重新计算后续集，用户中途切集后自动跟到新位置。
   Future<void> _prefetchNext() async {
-    if (!Pref.preloadNextEpisode) return; // 开关关闭：不预取，也自然不命中
-    final next = _seqNeighbor(1);
-    if (next == null || lineIndex.value >= lines.length) return;
-    final key = '${lineIndex.value}:$next';
-    if (key == _prefetchKey) return;
+    if (!Pref.preloadNextEpisode && !Pref.shortDramaPreload) return;
+    if (_prefetchDraining) return;
+    _prefetchDraining = true;
     try {
-      final line = lines[lineIndex.value];
-      var playUrl = line.episodes[next].url;
+      while (true) {
+        final lineIdx = lineIndex.value;
+        if (lineIdx >= lines.length) break;
+        final seq = playSequence();
+        final pos = seq.indexOf(episodeIndex.value);
+        if (pos < 0 || pos + 1 >= seq.length) break;
+        String? key;
+        int? episode;
+        for (final ep in seq.skip(pos + 1)) {
+          final k = '$lineIdx:$ep';
+          if (!_prefetched.containsKey(k) && !_prefetching.contains(k)) {
+            key = k;
+            episode = ep;
+            break;
+          }
+        }
+        if (key == null || episode == null) break;
+        _prefetching.add(key);
+        await _prefetchOne(lineIdx, episode, key);
+        _prefetching.remove(key);
+      }
+    } finally {
+      _prefetchDraining = false;
+    }
+  }
+
+  Future<void> _prefetchOne(int lineIdx, int episode, String key) async {
+    try {
+      final line = lines[lineIdx];
+      var playUrl = line.episodes[episode].url;
       var playFlag = line.name;
-      // merge 线路：下一集同样先前置换真（缓存命中则零开销）
+      // merge 线路：同样先前置换真（缓存命中则零开销）
       if (_mergeMode) {
-        final real = await _resolveMergePlayUrl(next);
-        if (real == null) return;
+        final real = await _resolveMergePlayUrl(episode);
+        if (lineIdx != lineIndex.value || real == null) return;
         playUrl = real.url;
         playFlag = real.flag;
       }
+      if (lineIdx != lineIndex.value) return;
       // 预取是后台动作，预算可比前台起播更紧：本地引擎源仍跟档位走
       //（档位是用户对「等源多久」的显式选择，后台预取不该偷偷截断它）
       final result = await LocalSourceLimits.runForSite(
@@ -647,6 +678,7 @@ class DetailController extends GetxController {
         'play',
         httpFallback: const Duration(seconds: 20),
       );
+      if (lineIdx != lineIndex.value) return;
       // 嗅探型（parse=1 页面地址 / 非 http 源内标识）后台做不了，不缓存
       if (result.type == PlayType.sniff ||
           (result.type == PlayType.direct &&
@@ -654,32 +686,33 @@ class DetailController extends GetxController {
               result.qualities.isEmpty)) {
         return;
       }
-      _prefetched = result;
-      _prefetchKey = key;
+      _prefetched[key] = result;
       // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集
-      unawaited(_preloadBytes(result));
+      if (Pref.shortDramaPreload) unawaited(_preloadBytes(result));
     } catch (_) {
       // 预取失败静默：真切到该集时走正常解析
     }
   }
 
-  /// 短剧预载：本集时长在档位内才后台拉下一集字节。
-  /// 下一集时长未知——m3u8 由清单 EXTINF 判定，渐进流用字节预算兜底。
+  /// 短剧预载：把解析出的直链字节落盘。时长限制按集生效：
+  /// m3u8 由清单 EXTINF 判定；渐进流用 HEAD 的 Content-Length 做预算过滤。
+  /// 总预算按剩余集数放大，使「后面所有在档位内的集」都能留住。
   Future<void> _preloadBytes(T4PlayResult result) async {
     if (!Pref.shortDramaPreload) return;
     if (result.type != PlayType.direct || !result.url.startsWith('http')) return;
     final limit = Pref.shortDramaPreloadMinutes;
-    if (!VideoPreloadService.shouldPreload(
-      currentSeconds: player?.duration.value ?? 0,
-      limitMinutes: limit,
-    )) {
-      return;
-    }
+    final perEpisode = VideoPreloadService.maxBytesForMinutes(limit);
+    final remaining = playSequence().length - episodeIndex.value - 1;
+    final total = perEpisode * (remaining > 0 ? remaining : 1);
+    final within = await VideoPreloadService.withinBudget(
+        result.url, result.headers, perEpisode);
+    if (!within) return;
     await VideoPreloadService.warm(
       result.url,
       result.headers,
-      maxBytes: VideoPreloadService.maxBytesForMinutes(limit),
+      maxBytes: perEpisode,
       maxSeconds: limit * 60,
+      totalBudgetBytes: total,
     );
   }
 
@@ -823,16 +856,15 @@ class DetailController extends GetxController {
           return;
         }
       }
-      // 命中预解析缓存（_prefetchNext 预取的下一集）直接跳过解析接口
+      // 命中预解析缓存（_prefetchNext 预取的后续集）直接跳过解析接口
       final prefetchKey = '$line:$episode';
-      var result = _prefetchKey == prefetchKey && _prefetched != null
-          ? _prefetched!
+      var result = _prefetched[prefetchKey] ??
           // 整体解析超时（2026-10-17 本地源限速全局生效）：本地引擎源
           // （py/qjs/dr3）按档位表裁决——「无限制」档下用户明确选择了等
           // 源自然跑完，这里再用 20s 硬超时就是偷偷截断；HTTP 源（t4/cms）
           // 仍是 20s 快速失败（部分源上游解析接口挂 60-90s，dio 自身
           // 30s×重试会让页面无限转圈）
-          : await LocalSourceLimits.runForSite(
+          await LocalSourceLimits.runForSite(
               site,
               resolver.resolve(playUrl: playUrl, flag: playFlag),
               'play',
@@ -840,8 +872,7 @@ class DetailController extends GetxController {
             );
       // 解析窗口（最长 20s）是快进快出退出的高发段：迟到结果不再起播
       if (_closed) return;
-      _prefetched = null;
-      _prefetchKey = null;
+      _prefetched.remove(prefetchKey);
 
       // 嗅探：parse=1 页面地址、或直链解析后仍非 http 的源内标识（如 co_xxx）
       if (result.type == PlayType.sniff ||
@@ -1342,8 +1373,8 @@ class DetailController extends GetxController {
     player?.pause();
     // 旧片的网关段缓存清空（PERF B0-5）：解密产物对新片无意义，立即释内存
     clearDrpy3SegCache();
-    _prefetched = null;
-    _prefetchKey = null;
+    _prefetched.clear();
+    _prefetching.clear();
     // 音乐接管态随片/源失效：audioTakeover 卡 true 时播放区永远显示封面
     // 不渲染内核（「没法播」的视觉根因）；接管中的旧队列属旧 vod，即行
     // 终止（新片/源为音乐源时会在接管时重建队列）

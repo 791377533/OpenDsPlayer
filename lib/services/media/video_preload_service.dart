@@ -6,9 +6,10 @@ import 'package:crypto/crypto.dart' show sha1;
 import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/utils/path_utils.dart' show tmpDirPath;
 
-/// 短剧预载：把下一集的视频字节提前落盘，切集时走本机回环代理读缓存。
+/// 短剧预载：把后续（时长在档位内的）视频字节提前落盘，切集时走本机回环代理读缓存。
 ///
 /// 设计要点（docs/ui/SHORT-DRAMA-PRELOAD-DESIGN.md）：
+/// - 支持一次预载多集；每集字节预算独立，总预算由调用方按剩余集数传入；
 /// - MP4/渐进流整文件缓存，带 Range 透传；未命中时透明回源，不阻断播放；
 /// - m3u8 按清单逐分片缓存，代理把清单内分片 URL 改写成回环代理地址，
 ///   Exo/MPV 的分片请求同样命中缓存（防盗链头随代理 URL 携带）；
@@ -18,6 +19,11 @@ import 'package:ds_player/utils/path_utils.dart' show tmpDirPath;
 ///   命中前不替用户做流量决策；本服务不新增任何 pub 依赖。
 abstract final class VideoPreloadService {
   static const int _defaultMaxBytes = 96 * 1024 * 1024;
+  /// 多集预载时的总预算上限（2GB），防止极端集数把磁盘吃满。
+  static const int _maxTotalBytes = 2 * 1024 * 1024 * 1024;
+  /// 当前批次预算，由 warm() 写入，_evict()/_passthrough() 读取。
+  static int _totalBudgetBytes = _defaultMaxBytes;
+  static int _perEpisodeBytes = _defaultMaxBytes;
   static final RegExp _keyRe = RegExp(r'^[a-f0-9]{40}$');
   static final Set<String> _warming = <String>{};
   static HttpServer? _server;
@@ -64,6 +70,37 @@ abstract final class VideoPreloadService {
   }) {
     final limit = limitMinutes.clamp(1, 60);
     return currentSeconds > 0 && currentSeconds <= limit * 60;
+  }
+
+  /// 渐进流无法在起播前知道时长，用 HEAD 的 Content-Length 做预算过滤：
+  /// 超过单集字节预算的集直接跳过，避免先下载再丢弃。m3u8 由 warm() 按
+  /// EXTINF 精确判定；探测失败一律放行（不因探测能力缺失阻断预载）。
+  static Future<bool> withinBudget(
+    String url,
+    Map<String, String> headers,
+    int maxBytes,
+  ) async {
+    if (isPlaylistUrl(url)) return true;
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    final client = HttpClient()..idleTimeout = const Duration(seconds: 10);
+    try {
+      final req = await client.openUrl('HEAD', uri)
+        ..followRedirects = true
+        ..maxRedirects = 5;
+      headers.forEach(req.headers.set);
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final len = int.tryParse(
+          resp.headers.value(HttpHeaders.contentLengthHeader) ?? '');
+      await resp.drain<Object?>();
+      return len == null || len <= maxBytes;
+    } catch (_) {
+      return true;
+    } finally {
+      client.close();
+    }
   }
 
   /// m3u8（含 m3u）识别：清单走逐分片预载分支。
@@ -162,13 +199,18 @@ abstract final class VideoPreloadService {
     return 'http://127.0.0.1:$port/vp/$key?u=$u&h=$h';
   }
 
-  /// 预载下一条直链。返回 true = 已完整落盘；失败静默（真切集走正常链路）。
+  /// 预载一条直链（调用方可对后续各集依次调用）。
+  /// totalBudgetBytes = 本轮多集预载的总预算；返回 true = 已完整落盘；
+  /// 失败静默（真切集走正常链路）。
   static Future<bool> warm(
     String url,
     Map<String, String> headers, {
     int maxBytes = _defaultMaxBytes,
     int maxSeconds = 0,
+    int totalBudgetBytes = _defaultMaxBytes,
   }) async {
+    _totalBudgetBytes = totalBudgetBytes.clamp(maxBytes, _maxTotalBytes);
+    _perEpisodeBytes = maxBytes;
     final key = cacheKey(url, headers);
     if (_warming.contains(key)) return false;
     if (isKeyReady(key)) return true;
@@ -265,7 +307,7 @@ abstract final class VideoPreloadService {
         'bytes': total,
         'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
       }));
-      _evict(_defaultMaxBytes);
+      _evict();
       return true;
     } catch (_) {
       try {
@@ -276,8 +318,8 @@ abstract final class VideoPreloadService {
     }
   }
 
-  /// 总量超过预算时按最旧优先淘汰（当前预载文件刚写过，不会被淘汰）。
-  static void _evict(int maxBytes) {
+  /// 总量超过本轮总预算时按最旧优先淘汰（当前预载文件刚写过，不会被淘汰）。
+  static void _evict() {
     final dir = Directory(cacheRoot);
     if (!dir.existsSync()) return;
     final files = dir
@@ -288,7 +330,7 @@ abstract final class VideoPreloadService {
       ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
     var total = files.fold<int>(0, (sum, f) => sum + f.lengthSync());
     for (final f in files) {
-      if (total <= maxBytes) break;
+      if (total <= _totalBudgetBytes) break;
       total -= f.lengthSync();
       _removeSidecars(f);
       try {
@@ -462,12 +504,12 @@ abstract final class VideoPreloadService {
         await for (final chunk in resp) {
           total += chunk.length;
           res.add(chunk);
-          if (total <= _defaultMaxBytes) sink.add(chunk);
+          if (total <= _perEpisodeBytes) sink.add(chunk);
         }
         await res.close();
         await sink.flush();
         await sink.close();
-        if (total <= _defaultMaxBytes) {
+        if (total <= _perEpisodeBytes) {
           final target = _file('$key.bin');
           if (target.existsSync()) target.deleteSync();
           part.renameSync(target.path);
@@ -476,7 +518,7 @@ abstract final class VideoPreloadService {
             'bytes': total,
             'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
           }));
-          _evict(_defaultMaxBytes);
+          _evict();
         } else if (part.existsSync()) {
           part.deleteSync();
         }
