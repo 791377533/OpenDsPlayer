@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// 统一进度条 seek 行（P5 视觉返工，docs/player/CONTROLBAR-VISUAL-REWORK.md §2.2）：
 /// `Row[11px 当前时间] [rail] [11px 总时长]`，padding (14,8,14,2)、gap 10；
-/// 轨 3.5px 底 `rgba(255,255,255,.24)` / 缓冲 `.38` / 已播 `#1677ff`；
+/// 轨 3.5px 底 `rgba(255,255,255,.24)` / 已缓存(缓冲) 亮绿 `#00e676` / 已播 `#1677ff`；
 /// thumb 白 11px（半径 5.5）+ 4px `rgba(22,119,255,.25)` 光晕；
 /// 拖动走 onDragStart/onDragUpdate 预览 + onSeek 落定。
 ///
@@ -99,7 +99,8 @@ class KernelProgressBar extends StatelessWidget {
         total: kernel.duration.value,
         progressBarColor: const Color(0xFF1677FF),
         baseBarColor: const Color(0x3DFFFFFF),
-        bufferedBarColor: const Color(0x61FFFFFF),
+        // 已缓冲未播放段标绿：命中短剧预载缓存时整段变绿，直观区分已缓存内容
+        bufferedBarColor: const Color(0xFF00E676),
         thumbColor: Colors.white,
         thumbGlowColor: const Color(0x401677FF),
         barHeight: 3.5,
