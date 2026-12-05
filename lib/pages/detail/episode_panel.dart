@@ -145,7 +145,8 @@ List<int> episodeSliceIndices(
 }
 
 /// 短剧预载「已缓存未播」标记色：选集格绿字 + 右上角绿点
-const _cachedGreen = Color(0xFF00E676);
+/// 用标准绿（不是浅绿/荧光绿），深/浅主题下都更醒目
+const _cachedGreen = Color(0xFF4CAF50);
 
 /// 选集格（EpisodeGrid/EpisodeSliverView 共用）
 Widget buildEpisodeTile(
@@ -162,7 +163,7 @@ Widget buildEpisodeTile(
   final tileColor = selected
       ? cs.primary
       : cached
-          ? _cachedGreen.withValues(alpha: 0.18)
+          ? _cachedGreen.withValues(alpha: 0.30)
           : Colors.grey.withValues(alpha: 0.18);
   // TV 焦点接入（详情/弹层两形态共用此函数，一处覆盖）：焦点视觉 + OK
   // 选集；触摸形态无键盘源零影响
@@ -193,6 +194,8 @@ Widget buildEpisodeTile(
                         : cached
                             ? _cachedGreen
                             : AppColors.text2,
+                    fontWeight:
+                        cached && !selected ? FontWeight.w700 : null,
                   ),
                 ),
               ),
