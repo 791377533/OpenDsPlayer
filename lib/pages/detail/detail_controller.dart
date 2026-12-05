@@ -650,11 +650,22 @@ class DetailController extends GetxController {
       cachedEpisodes.contains('$line:$episode');
 
   /// 当前线路已缓存未播的集索引（选集面板标绿）：从 line:ep 集合中筛出本线路。
-  Set<int> cachedIndicesForLine(int line) => cachedEpisodes
-      .where((k) => k.startsWith('$line:'))
-      .map((k) => int.tryParse(k.split(':').last) ?? -1)
-      .where((i) => i >= 0)
-      .toSet();
+  /// 播放线路再过滤掉「当前集及之前」——预载下载是异步的，可能在用户已经
+  /// 播过/跳过该集之后才落盘，此时内存标记会被重新加回；这里按实时进度
+  /// 兜底过滤，保证绿只出现在真正待播的后续集上（截图里 1580/1581 落后
+  /// 于当前 1585 还显示绿色的根因）。
+  Set<int> cachedIndicesForLine(int line) {
+    final indices = cachedEpisodes
+        .where((k) => k.startsWith('$line:'))
+        .map((k) => int.tryParse(k.split(':').last) ?? -1)
+        .where((i) => i >= 0)
+        .toSet();
+    if (line == lineIndex.value) {
+      final current = episodeIndex.value;
+      return indices.where((i) => i > current).toSet();
+    }
+    return indices;
+  }
 
   /// 开播后启动/续跑串行预取队列：一次只解析一集，避免瞬间打爆源站。
   /// 队列在每轮循环里重新计算后续集，用户中途切集后自动跟到新位置。
@@ -765,6 +776,9 @@ class DetailController extends GetxController {
         // 字节已就绪（别的路径刚下好）：无需重试
         return;
       }
+      // 解析期间用户可能已连播/跳过好几集：落盘前再校验一次，别把流量
+      // 花在已经播过的集上，更不能在播过之后把绿标重新贴回去。
+      if (lineIdx != lineIndex.value || episode <= episodeIndex.value) return;
       // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集。
       // 必须 await：否则队列会一边解析下一集、一边并行下载多集字节，
       // 与当前集播放抢带宽/连接（HLS 尤其明显，表现为正片转圈）。
@@ -785,6 +799,12 @@ class DetailController extends GetxController {
       T4PlayResult result, int fromEpisode, String key) async {
     if (!Pref.shortDramaPreload) return;
     if (result.type != PlayType.direct || !result.url.startsWith('http')) return;
+    // 下载可能耗时数十秒：入口和落盘后都要按「当前播放进度」复核。
+    // 只缓存真正还没播的集，避免播过之后异步落盘把绿标贴回旧集。
+    if (lineIndex.value.toString() != key.split(':').first ||
+        fromEpisode <= episodeIndex.value) {
+      return;
+    }
     final limit = Pref.shortDramaPreloadMinutes;
     // 总预算 = 用户设置的缓存大小上限（MB→字节），不再按剩余集数放大。
     // 触碰上限即 _evict 淘汰最旧的，形成滚动窗口（无需用户手动清理）。
@@ -805,10 +825,12 @@ class DetailController extends GetxController {
       maxSeconds: limit * 60,
       totalBudgetBytes: total,
     );
-    // 完整落盘才标记，选集面板据此把「已缓存未播」的集标绿
+    // 完整落盘才标记，选集面板据此把「已缓存未播」的集标绿。
+    // 落盘期间用户可能已播到/越过该集，复核进度，绝不把绿标贴回已播集。
     if (ok &&
         VideoPreloadService.isReady(result.url, result.headers) &&
-        lineIndex.value.toString() == key.split(':').first) {
+        lineIndex.value.toString() == key.split(':').first &&
+        fromEpisode > episodeIndex.value) {
       cachedEpisodes.add(key);
     }
   }
