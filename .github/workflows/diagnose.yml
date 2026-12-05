@@ -4,6 +4,9 @@ on:
   push:
     branches: ['build/multi-episode-preload']
 
+permissions:
+  contents: write
+
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -16,14 +19,15 @@ jobs:
           cache: true
       - name: pub get
         run: flutter pub get
-      - name: analyze (emit annotations)
+      - name: analyze and commit output
         shell: bash
         run: |
           set +e
-          flutter analyze --no-pub > analyze.txt 2>&1
-          code=$?
-          echo "::error::ANALYZE_EXIT=$code"
-          while IFS= read -r line; do
-            echo "::error::$line"
-          done < analyze.txt
-          exit 0
+          flutter analyze --no-pub > analyze-output.txt 2>&1
+          echo "EXIT=$?" >> analyze-output.txt
+          set -e
+          git config user.name "diagnose-bot"
+          git config user.email "diagnose@example.com"
+          git add -f analyze-output.txt
+          git commit -m "chore: analyze output" || true
+          git push --force origin HEAD:diag-output
