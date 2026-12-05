@@ -16,14 +16,14 @@ jobs:
           cache: true
       - name: pub get
         run: flutter pub get
-      - name: analyze (write to summary)
+      - name: analyze (emit annotations)
         shell: bash
         run: |
           set +e
           flutter analyze --no-pub > analyze.txt 2>&1
           code=$?
-          echo "exit=$code" >> "$GITHUB_STEP_SUMMARY"
-          echo '```text' >> "$GITHUB_STEP_SUMMARY"
-          cat analyze.txt >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::ANALYZE_EXIT=$code"
+          while IFS= read -r line; do
+            echo "::error::$line"
+          done < analyze.txt
           exit 0
