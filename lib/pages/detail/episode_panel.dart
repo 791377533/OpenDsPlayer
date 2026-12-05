@@ -144,9 +144,10 @@ List<int> episodeSliceIndices(
   return slice;
 }
 
-/// 短剧预载「已缓存未播」标记色：选集格绿字 + 右上角绿点
-/// 用标准绿（不是浅绿/荧光绿），深/浅主题下都更醒目
+/// 短剧预载「已缓存未播」标记：标准绿底 + 粉红文字/粉红角标，
+/// 底色整块铺满，深/浅主题下都能一眼看到
 const _cachedGreen = Color(0xFF4CAF50);
+const _cachedInk = Color(0xFFFF4081);
 
 /// 选集格（EpisodeGrid/EpisodeSliverView 共用）
 Widget buildEpisodeTile(
@@ -158,12 +159,12 @@ Widget buildEpisodeTile(
   bool autofocus = false,
   bool cached = false,
 }) {
-  // 已缓存未播：绿底浅色 + 绿字 + 右上角绿点，与「已播/选中」蓝主色区分；
+  // 已缓存未播：标准绿整块底色 + 粉红字 + 右上角粉红点，与「已播/选中」蓝主色区分；
   // 选中态仍优先用主色，避免当前集与待播缓存混淆。
   final tileColor = selected
       ? cs.primary
       : cached
-          ? _cachedGreen.withValues(alpha: 0.30)
+          ? _cachedGreen
           : Colors.grey.withValues(alpha: 0.18);
   // TV 焦点接入（详情/弹层两形态共用此函数，一处覆盖）：焦点视觉 + OK
   // 选集；触摸形态无键盘源零影响
@@ -192,7 +193,7 @@ Widget buildEpisodeTile(
                     color: selected
                         ? cs.onPrimary
                         : cached
-                            ? _cachedGreen
+                            ? _cachedInk
                             : AppColors.text2,
                     fontWeight:
                         cached && !selected ? FontWeight.w700 : null,
@@ -200,7 +201,7 @@ Widget buildEpisodeTile(
                 ),
               ),
             ),
-            // 已缓存未播：右上角小绿点，哪怕在深/浅主题下都能一眼识别
+            // 已缓存未播：右上角小粉红点，与绿底形成反差
             if (cached && !selected)
               Positioned(
                 right: 3,
@@ -209,7 +210,7 @@ Widget buildEpisodeTile(
                   width: 4,
                   height: 4,
                   decoration: const BoxDecoration(
-                    color: _cachedGreen,
+                    color: _cachedInk,
                     shape: BoxShape.circle,
                   ),
                 ),
