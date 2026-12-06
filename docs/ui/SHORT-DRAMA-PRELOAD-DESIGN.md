@@ -23,9 +23,10 @@
 1. **缓存键**：`sha1(url + 归一化请求头)`（头名小写排序）。防盗链头不同的同一 URL 视为不同资源，避免串号 403。
 2. **预载**：`DetailController._prefetchNext()` 从当前集（含用户刚点的那集）开始串行遍历，逐集解析后 **await** `warm()` 落盘（同一时刻只下载一集，每集之间让出 3 秒带宽），避免与当前集播放抢连接导致正片缓冲；渐进流先用 HEAD Content-Length 过滤再整文件流式落盘，m3u8 按 EXTINF 判定后逐分片落盘。单集字节预算与总量上限由设置页填入；已经播过/跳过的集不再补缓存。
 3. **播放**：`playableUrl()` 懒起 127.0.0.1 回环 `HttpServer`，源 URL 与请求头编码进 query；`DetailController` 在直链分支命中缓存时把播放地址换成代理地址，请求头清空由代理注入，原始地址留 `rawUrl/rawHeaders` 供直连自愈。
-4. **命中**：完整缓存按标准 Range（含后缀范围）回 206，非法范围回 416；未命中透明回源并顺带落盘。m3u8 清单里每个分片地址改写成回环代理地址，分片请求同样走缓存。
+4. **命中**：完整缓存按标准 Range（含后缀范围）回 206，非法范围回 416；未命中透明回源并顺带落盘。m3u8 清单本体也随分片落盘并置 done，代理按**当前端口**把分片（或主清单的第一条变体）地址现取现写成回环代理地址，分片请求同样走缓存；多码率主清单只暖第一条变体，不把变体清单当 TS 分片。
 5. **清理/淘汰**：`cacheSizeBytes()` / `clearCache()` 供设置页展示；总量上限由设置页填入（100–20480MB），新集落盘后按**最旧优先**（LRU）淘汰，刚写入的集受保护；淘汰会增加 cacheGeneration 并通知预载队列续跑。
-6. **已看过即删**：`DetailController` 在起播完成（`playEpisode` 的 finally）后调用 `_removeWatchedCache()`，按 `line:` 前缀删除**集号 < 当前集**的所有缓存（其绿标此前已被移除）——只保留「当前集及之后未播」的字节，形成真正的滚动窗口，不必等缓存上限淘汰或手动清理。删除走 `VideoPreloadService.removeCache(url, headers)` / `removeKey(sha1)`，只删该集主缓存键的 .bin/.json/.part，同样递增 cacheGeneration 通知队列。实现上先移除内存标记再删文件，避免队列 generation 检查把刚删的集误判为「被淘汰」重新缓存；当前集可能正从 `127.0.0.1/vp` 读盘，绝不删除（只删 ep < 当前集）。
+6. **已看过即删**：`DetailController` 在起播完成（`playEpisode` 的 finally）后调用 `_removeWatchedCache()`，按 `line:` 前缀删除**集号 < 当前集**的所有缓存（其绿标此前已被移除）——只保留「当前集及之后未播」的字节，形成真正的滚动窗口，不必等缓存上限淘汰或手动清理。删除走 `VideoPreloadService.removeCache(url, headers)` / `removeKey(sha1)`，删该集主缓存键的 .bin/.json/.part（m3u8 还按清单 meta 连分片一起删，不留孤儿字节），同样递增 cacheGeneration 通知队列。实现上先移除内存标记再删文件，避免队列 generation 检查把刚删的集误判为「被淘汰」重新缓存；当前集可能正从 `127.0.0.1/vp` 读盘，绝不删除（只删 ep < 当前集）。
+7. **实时进度**：`cachedFraction()` 对 MP4 按已下字节/`Content-Length` 换算；对 m3u8 按 `#EXTINF` 时长聚合各分片——已落盘分片记满、下载中分片按字节比例折算，详情页每 400ms 乘本集时长写入内核 `cachedUntil`，进度条取 `max(内核缓冲, 已缓存秒数)`，实现「缓存到哪绿到哪」。chunked 分片用已下分片均长当分母；无 EXTINF 时按 10 秒兜底并退回字节口径。
 
 ## 三、已知限制
 

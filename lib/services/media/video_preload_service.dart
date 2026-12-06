@@ -36,6 +36,12 @@ abstract final class VideoPreloadService {
   static final Map<String, _DownloadProgress> _progress =
       <String, _DownloadProgress>{};
 
+  /// m3u8 清单键 → 分片信息（EXTINF 时长 + 缓存键 + 已落盘字节）。
+  /// warm() 拉到清单立即登记，进度条据此按「已缓存分片时长 + 下载中分片
+  /// 比例」实时标绿——MP4 走 Content-Length，m3u8 走 EXTINF 时长加权。
+  /// 内存态；清单 meta 同步落盘，重启后 ready 判定仍可还原。
+  static final Map<String, List<_SegmentInfo>> _segmentsByPlaylist =
+      <String, List<_SegmentInfo>>{};
 
   /// 缓存代际：每次 clearCache()/淘汰实际删文件时递增。
   /// DetailController 据此感知「磁盘字节已不在」，清掉内存里的 _prefetched/
@@ -229,15 +235,149 @@ abstract final class VideoPreloadService {
 
   /// 当前缓存进度 0.0~1.0（进度条实时标绿用）。整集已落盘 = 1.0；
   /// 下载中 = 已下字节/总字节；无记录 = 0。调用方乘本集时长换算成秒。
+  /// m3u8 没有单一 Content-Length：按 EXTINF 时长加权聚合各分片进度。
   static double cachedFraction(String url, Map<String, String> headers) =>
       cachedFractionFor(cacheKey(url, headers));
 
   static double cachedFractionFor(String key) {
     if (!_keyRe.hasMatch(key)) return 0;
     if (isKeyReady(key)) return 1.0;
-    final p = _progress[key];
-    if (p == null || p.total <= 0 || p.bytes <= 0) return 0;
-    return (p.bytes / p.total).clamp(0.0, 1.0);
+    var infos = _segmentsByPlaylist[key];
+    if (infos == null || infos.isEmpty) {
+      final meta = _readMeta(key);
+      if (meta != null && meta['playlist'] == true) {
+        infos = _decodeSegments(meta['segments']);
+        if (infos.isNotEmpty) _segmentsByPlaylist[key] = infos;
+      }
+    }
+    if (infos == null || infos.isEmpty) {
+      final p = _progress[key];
+      if (p == null || p.total <= 0 || p.bytes <= 0) return 0;
+      return (p.bytes / p.total).clamp(0.0, 1.0);
+    }
+    var totalSeconds = 0.0;
+    var cachedSeconds = 0.0;
+    var totalBytes = 0;
+    var cachedBytes = 0;
+    for (final s in infos) {
+      final sec = s.seconds > 0 ? s.seconds : 10;
+      totalSeconds += sec;
+      final p = _progress[s.key];
+      var frac = 0.0;
+      if (isKeyReady(s.key)) {
+        frac = 1.0;
+      } else if (p != null && p.total > 0 && p.bytes > 0) {
+        frac = (p.bytes / p.total).clamp(0.0, 1.0);
+      }
+      cachedSeconds += sec * frac;
+      // 清单没写 EXTINF 时退回字节口径，至少保证进度单调增长。
+      final size = s.bytes > 0 ? s.bytes : (p?.total ?? 0);
+      if (size > 0) {
+        totalBytes += size;
+        cachedBytes += (size * frac).round();
+      }
+    }
+    final fraction = totalSeconds > 0
+        ? cachedSeconds / totalSeconds
+        : (totalBytes > 0 ? cachedBytes / totalBytes : 0.0);
+    return fraction.clamp(0.0, 1.0);
+  }
+
+  static Map<String, dynamic>? _readMeta(String key) {
+    if (!_keyRe.hasMatch(key)) return null;
+    final f = _file('$key.json');
+    if (!f.existsSync()) return null;
+    try {
+      final v = JsonUtils.parseStrict(f.readAsStringSync());
+      if (v is Map) return v.cast<String, dynamic>();
+    } catch (_) {}
+    return null;
+  }
+
+  static List<_SegmentInfo> _decodeSegments(Object? raw) {
+    if (raw is! List) return const <_SegmentInfo>[];
+    final out = <_SegmentInfo>[];
+    for (final e in raw) {
+      if (e is! Map) continue;
+      final k = e['k']?.toString() ?? '';
+      if (!_keyRe.hasMatch(k)) continue;
+      out.add(_SegmentInfo(
+        '',
+        k,
+        (num.tryParse(e['s']?.toString() ?? '') ?? 0).toDouble(),
+        (num.tryParse(e['b']?.toString() ?? '') ?? 0).toInt(),
+      ));
+    }
+    return out;
+  }
+
+  static List<Map<String, dynamic>> _encodeSegments(
+          List<_SegmentInfo> infos) =>
+      infos
+          .map((s) => <String, dynamic>{'k': s.key, 's': s.seconds, 'b': s.bytes})
+          .toList();
+
+  /// 清单元信息：playlist 标记让代理知道 .bin 里存的是 m3u8 文本而非视频。
+  static void _writePlaylistMeta(
+    String key, {
+    required bool done,
+    required List<_SegmentInfo> infos,
+    required String type,
+    required int bytes,
+    String? variant,
+  }) {
+    Directory(cacheRoot).createSync(recursive: true);
+    final mime = type.trim().isEmpty ? 'application/vnd.apple.mpegurl' : type;
+    final meta = <String, dynamic>{
+      'done': done,
+      'playlist': true,
+      'type': mime,
+      'bytes': bytes,
+      'segments': _encodeSegments(infos),
+    };
+    if (variant != null) meta['variant'] = variant;
+    _file('$key.json').writeAsStringSync(JsonUtils.encode(meta));
+  }
+
+  /// 解析 m3u8 分片与 EXTINF 时长（未标注的按 10 秒兜底）。
+  static List<_SegmentInfo> _parseSegments(
+    String text,
+    Uri base,
+    Map<String, String> headers,
+  ) {
+    final out = <_SegmentInfo>[];
+    var seconds = 0.0;
+    for (final line in text.split('\n')) {
+      final raw = line.trim();
+      if (raw.isEmpty) continue;
+      if (raw.startsWith('#')) {
+        if (raw.toUpperCase().startsWith('#EXTINF:')) {
+          final v = raw.substring(8).split(',').first.trim();
+          seconds = double.tryParse(v) ?? 0;
+        }
+        continue;
+      }
+      final abs = base.resolve(raw).toString();
+      out.add(_SegmentInfo(abs, cacheKey(abs, headers), seconds));
+      seconds = 0;
+    }
+    return out;
+  }
+
+  /// 多码率主清单：只缓存第一条变体，避免把变体 m3u8 当 ts 分片下载。
+  static String? _firstVariant(String text, Uri base) {
+    final lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i].trim().toUpperCase().startsWith('#EXT-X-STREAM-INF')) {
+        continue;
+      }
+      for (var j = i + 1; j < lines.length; j++) {
+        final raw = lines[j].trim();
+        if (raw.isEmpty || raw.startsWith('#')) continue;
+        return base.resolve(raw).toString();
+      }
+    }
+    return null;
   }
 
   static bool isKeyReady(String key) {
@@ -284,6 +424,7 @@ abstract final class VideoPreloadService {
       }
     }
     _progress.clear();
+    _segmentsByPlaylist.clear();
     if (freed > 0) {
       cacheGeneration++;
       _notifyCacheChanged();
@@ -292,13 +433,38 @@ abstract final class VideoPreloadService {
   }
 
   /// 删除单集缓存字节（播放推进后清理已看过的集，腾出空间给后续集滚动缓存）。
-  /// 只删该集主缓存键的 .bin/.json/.part；释放成功递增代际并通知监听者，
-  /// 让预载队列据此续跑。注意 m3u8 的分片各用独立键，此处只删清单键。
-  static int removeCache(String url, Map<String, String> headers) =>
-      removeKey(cacheKey(url, headers));
+  /// m3u8 的分片各用独立键，按清单 meta 把分片一起删掉，不留孤儿字节；
+  /// 释放成功递增代际并通知监听者，让预载队列据此续跑。
+  static int removeCache(String url, Map<String, String> headers) {
+    final key = cacheKey(url, headers);
+    final infos = _decodeSegments(_readMeta(key)?['segments']);
+    var freed = 0;
+    for (final s in infos) {
+      freed += _removeKeyFiles(s.key);
+    }
+    freed += _removeKeyFiles(key);
+    _segmentsByPlaylist.remove(key);
+    if (freed > 0) {
+      cacheGeneration++;
+      _notifyCacheChanged();
+    }
+    return freed;
+  }
 
   /// 按缓存键删除单集字节。key 必须是 40 位 sha1，非法键不删任何文件。
   static int removeKey(String key) {
+    if (!_keyRe.hasMatch(key)) return 0;
+    final freed = _removeKeyFiles(key);
+    _segmentsByPlaylist.remove(key);
+    if (freed > 0) {
+      cacheGeneration++;
+      _notifyCacheChanged();
+    }
+    return freed;
+  }
+
+  /// 只删文件与内存进度，不触发代际/监听（批量删除由调用方统一收口）。
+  static int _removeKeyFiles(String key) {
     if (!_keyRe.hasMatch(key)) return 0;
     var freed = 0;
     final bin = _file('$key.bin');
@@ -317,10 +483,6 @@ abstract final class VideoPreloadService {
       }
     }
     _progress.remove(key);
-    if (freed > 0) {
-      cacheGeneration++;
-      _notifyCacheChanged();
-    }
     return freed;
   }
 
@@ -387,19 +549,69 @@ abstract final class VideoPreloadService {
         // 下一集时长可从清单 EXTINF 得知：超档位直接不缓存（对齐截图口径）
         if (maxSeconds > 0 && playlistSeconds(text) > maxSeconds) return false;
         final base = uri.resolve('.');
-        var used = 0;
-        for (final line in text.split('\n')) {
-          final raw = line.trim();
-          if (raw.isEmpty || raw.startsWith('#')) continue;
-          final seg = base.resolve(raw).toString();
-          final budget = maxBytes - used;
-          if (budget <= 0) break;
-          final segKey = cacheKey(seg, headers);
-          if (!await _warmSegment(client, seg, headers, segKey, budget)) break;
-          final f = _file('$segKey.bin');
-          if (f.existsSync()) used += f.lengthSync();
+        final type = resp.headers.value(HttpHeaders.contentTypeHeader) ?? '';
+        // 多码率主清单：递归暖第一条变体，主清单本身只存文本 + 变体地址。
+        final variant = _firstVariant(text, base);
+        if (variant != null) {
+          final ok = await warm(
+            variant,
+            headers,
+            maxBytes: maxBytes,
+            maxSeconds: maxSeconds,
+            totalBudgetBytes: _totalBudgetBytes,
+          );
+          if (!ok) return false;
+          final variantKey = cacheKey(variant, headers);
+          final infos = _segmentsByPlaylist[variantKey] ??
+              _decodeSegments(_readMeta(variantKey)?['segments']);
+          _segmentsByPlaylist[key] = infos;
+          _writePlaylistMeta(key,
+              done: true, infos: infos, type: type, bytes: 0, variant: variant);
+          _file('$key.bin').writeAsStringSync(text);
+          return true;
         }
-        return used > 0;
+        // 先登记分片再下载：ticker 立刻能按 0 起算，不出现「等首片下完才动」。
+        final infos = _parseSegments(text, base, headers);
+        _segmentsByPlaylist[key] = infos;
+        _writePlaylistMeta(key,
+            done: false, infos: infos, type: type, bytes: 0);
+        var used = 0;
+        var completed = 0;
+        var allOk = infos.isNotEmpty;
+        for (final s in infos) {
+          final budget = maxBytes - used;
+          if (budget <= 0) {
+            allOk = false;
+            break;
+          }
+          // 分片没有 Content-Length 时，用已下分片均长当分母，避免
+          // 拿「整个缓存上限」当分母导致进度几乎不动。
+          final avg = completed > 0 ? used ~/ completed : 0;
+          if (!await _warmSegment(
+            client,
+            s.url,
+            headers,
+            s.key,
+            budget,
+            fallbackTotal: avg > 0 ? avg : budget,
+          )) {
+            allOk = false;
+            break;
+          }
+          completed++;
+          final f = _file('${s.key}.bin');
+          if (f.existsSync()) {
+            s.bytes = f.lengthSync();
+            used += s.bytes;
+          }
+        }
+        if (!allOk) return false;
+        // 清单本体也落盘并置 done：选集面板标绿、下次起播直接命中
+        // 本机代理；代理按 meta 把分片地址改写成 /vp/，分片读本地缓存。
+        _file('$key.bin').writeAsStringSync(text);
+        _writePlaylistMeta(key,
+            done: true, infos: infos, type: type, bytes: used);
+        return true;
       }
       final saved = await _saveResponse(resp: resp, key: key, maxBytes: maxBytes);
       if (saved && maxSeconds > 0) {
@@ -430,8 +642,9 @@ abstract final class VideoPreloadService {
     String url,
     Map<String, String> headers,
     String key,
-    int maxBytes,
-  ) async {
+    int maxBytes, {
+    int fallbackTotal = 0,
+  }) async {
     final uri = Uri.tryParse(url);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return false;
@@ -441,7 +654,12 @@ abstract final class VideoPreloadService {
       ..maxRedirects = 5;
     headers.forEach(req.headers.set);
     final resp = await req.close().timeout(const Duration(seconds: 30));
-    return _saveResponse(resp: resp, key: key, maxBytes: maxBytes);
+    return _saveResponse(
+      resp: resp,
+      key: key,
+      maxBytes: maxBytes,
+      fallbackTotal: fallbackTotal,
+    );
   }
 
   /// 响应体落盘（完整 200 才落）；超限丢弃 part，不让半文件被命中。
@@ -449,6 +667,7 @@ abstract final class VideoPreloadService {
     required HttpClientResponse resp,
     required String key,
     required int maxBytes,
+    int fallbackTotal = 0,
   }) async {
     if (resp.statusCode != 200) {
       await resp.drain<Object?>();
@@ -459,15 +678,16 @@ abstract final class VideoPreloadService {
     final sink = part.openWrite();
     var total = 0;
     // 进度条实时标绿：以 Content-Length 为分母。拿不到长度（chunked）时
-    // 分母回退到单集字节预算，至少能给出单调增长的相对进度。
+    // 回退到调用方给的估算（m3u8 用已下分片均长，MP4 用单集字节预算）。
     final declared = int.tryParse(
             resp.headers.value(HttpHeaders.contentLengthHeader) ?? '') ??
         0;
-    _progress[key] = _DownloadProgress(0, declared > 0 ? declared : maxBytes);
+    final fallback = fallbackTotal > 0 ? fallbackTotal : maxBytes;
+    _progress[key] = _DownloadProgress(0, declared > 0 ? declared : fallback);
     try {
       await for (final chunk in resp) {
         total += chunk.length;
-        _progress[key] = _DownloadProgress(total, declared > 0 ? declared : maxBytes);
+        _progress[key] = _DownloadProgress(total, declared > 0 ? declared : fallback);
         if (total > maxBytes) {
           await sink.close();
           if (part.existsSync()) part.deleteSync();
@@ -566,7 +786,12 @@ abstract final class VideoPreloadService {
       final url = utf8.decode(base64Url.decode(rawUrl));
       final headers = _decodeHeaders(rawHeaders);
       if (isKeyReady(key)) {
-        await _serveFile(req, _file('$key.bin'), _metaType(key));
+        final meta = _readMeta(key);
+        if (meta != null && meta['playlist'] == true) {
+          await _servePlaylist(req, key, url, headers, meta);
+        } else {
+          await _serveFile(req, _file('$key.bin'), _metaType(key));
+        }
         return;
       }
       await _passthrough(req, url, headers, key);
@@ -597,6 +822,55 @@ abstract final class VideoPreloadService {
       }
     } catch (_) {}
     return 'video/mp4';
+  }
+
+  /// m3u8 命中：.bin 存的是原始清单，按当前回环端口把分片（或主清单的
+  /// 第一条变体）改写成 /vp/ 地址，分片请求才能落到各自的本地缓存。
+  /// 端口每次启动可能变化，必须现取现写，不能把代理地址存进缓存。
+  static Future<void> _servePlaylist(
+    HttpRequest req,
+    String key,
+    String url,
+    Map<String, String> headers,
+    Map<String, dynamic> meta,
+  ) async {
+    String text;
+    try {
+      text = _file('$key.bin').readAsStringSync();
+    } catch (_) {
+      _text(req, 502, 'playlist cache missing');
+      return;
+    }
+    final base = Uri.tryParse(url)?.resolve('.') ?? Uri.parse(url);
+    final variant = meta['variant']?.toString();
+    final buf = StringBuffer();
+    var rewritten = false;
+    for (final line in text.split('\n')) {
+      final raw = line.trimRight();
+      if (raw.isEmpty || raw.startsWith('#')) {
+        buf.writeln(raw);
+        continue;
+      }
+      // 主清单只缓存第一条变体，其余原样留给播放器自行回源。
+      if (variant != null && rewritten) {
+        buf.writeln(raw);
+        continue;
+      }
+      final target =
+          variant != null ? variant : base.resolve(raw.trim()).toString();
+      buf.writeln(await playableUrl(target, headers));
+      rewritten = true;
+    }
+    final bytes = utf8.encode(buf.toString());
+    final res = req.response..statusCode = 200;
+    res.headers.set(HttpHeaders.contentTypeHeader, _metaType(key));
+    res.headers.set(HttpHeaders.contentLengthHeader, '${bytes.length}');
+    if (req.method == 'HEAD') {
+      unawaited(res.close());
+      return;
+    }
+    res.add(bytes);
+    await res.close();
   }
 
   /// 命中缓存：标准 Range（含后缀范围）响应 206，非法范围 416。
@@ -740,6 +1014,16 @@ abstract final class VideoPreloadService {
       unawaited(res.close());
     } catch (_) {}
   }
+}
+
+/// m3u8 分片进度：EXTINF 时长决定它在整集中的权重，bytes 为已落盘字节。
+class _SegmentInfo {
+  final String url;
+  final String key;
+  final double seconds;
+  int bytes;
+
+  _SegmentInfo(this.url, this.key, this.seconds, [this.bytes = 0]);
 }
 
 /// 单集下载进度快照（已下字节 / 总字节）。

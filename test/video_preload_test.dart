@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:ds_player/services/media/video_preload_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -91,6 +93,36 @@ void main() {
       const text = '#EXTM3U\n#EXTINF:10.4,a\nseg1.ts\n'
           '#extinf:4.6,b\nseg2.ts\n#EXTINF:xx,c\nseg3.ts\n';
       expect(VideoPreloadService.playlistSeconds(text), 15);
+    });
+
+    test('缓存进度按 EXTINF 时长聚合分片，未完成的按字节比例计入', () {
+      const url = 'https://example.com/test-playlist-progress.m3u8';
+      const headers = <String, String>{};
+      final root = Directory(VideoPreloadService.cacheRoot)..createSync(recursive: true);
+      final playlistKey = VideoPreloadService.cacheKey(url, headers);
+      final keys = <String>[
+        VideoPreloadService.cacheKey('https://example.com/seg-a.ts', headers),
+        VideoPreloadService.cacheKey('https://example.com/seg-b.ts', headers),
+      ];
+      File('${root.path}${Platform.pathSeparator}${keys[0]}.bin')
+          .writeAsBytesSync(List<int>.filled(100, 7));
+      File('${root.path}${Platform.pathSeparator}${keys[0]}.json')
+          .writeAsStringSync('{"done":true,"bytes":100,"type":"video/mp2t"}');
+      File('${root.path}${Platform.pathSeparator}$playlistKey.json')
+          .writeAsStringSync(
+        '{"done":false,"playlist":true,"type":"application/vnd.apple.mpegurl",'
+        '"bytes":0,"segments":['
+        '{"k":"${keys[0]}","s":10.0,"b":100},'
+        '{"k":"${keys[1]}","s":30.0,"b":100}]}',
+      );
+      // 两片分别 10s/30s：只缓存第一片 = 25%；第二片落盘后整集 = 100%。
+      expect(VideoPreloadService.cachedFraction(url, headers), closeTo(0.25, 0.01));
+      File('${root.path}${Platform.pathSeparator}${keys[1]}.bin')
+          .writeAsBytesSync(List<int>.filled(100, 7));
+      File('${root.path}${Platform.pathSeparator}${keys[1]}.json')
+          .writeAsStringSync('{"done":true,"bytes":100,"type":"video/mp2t"}');
+      expect(VideoPreloadService.cachedFraction(url, headers), closeTo(1.0, 0.01));
+      VideoPreloadService.removeCache(url, headers);
     });
   });
 
