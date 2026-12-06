@@ -856,8 +856,7 @@ abstract final class VideoPreloadService {
         buf.writeln(raw);
         continue;
       }
-      final target =
-          variant != null ? variant : base.resolve(raw.trim()).toString();
+      final target = variant ?? base.resolve(raw.trim()).toString();
       buf.writeln(await playableUrl(target, headers));
       rewritten = true;
     }
