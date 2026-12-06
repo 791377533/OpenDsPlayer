@@ -197,7 +197,7 @@ class _AboutTabState extends State<AboutTab> {
           onLongPress: _onVersionLongPress,
           child: Center(
             child: Text(
-              'v${Constants.appVersion}',
+              'v${Constants.releaseVersion}',
               style: TextStyle(fontSize: 12, color: cs.outline),
             ),
           ),

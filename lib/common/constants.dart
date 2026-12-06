@@ -4,4 +4,9 @@
 abstract final class Constants {
   static const appName = 'DsPlayer Open';
   static String appVersion = '1.0.1';
+
+  /// 对外发布版本号（允许 4 段，pubspec 的 semver 不接受）。
+  /// 应用内更新比对与本页展示统一取这里，发版时与 android/version-name.txt
+  /// 同步递增；pubspec 只保留 x.y.z+build 供打包器使用。
+  static const String releaseVersion = '1.0.2.001';
 }

@@ -53,18 +53,30 @@ jobs:
       - name: flutter pub get（--no-pub 构建依赖 .dart_tool，缺这步 gradle 内 flutter 调用直接挂）
         run: flutter pub get
 
-      - name: 版本守卫（tag 须与 pubspec 一致）
+      - name: 版本守卫（tag 须与展示版本一致，pubspec 提供 build 号）
         id: ver
         run: |
-          ver="$(sed -nE 's/^version:[[:space:]]*([0-9][0-9.]*)\+.*/\1/p' pubspec.yaml | head -1)"
-          if [ -z "$ver" ]; then echo "::error::无法从 pubspec.yaml 解析 version"; exit 1; fi
+          ver="$(tr -d '\r\n ' < android/version-name.txt)"
+          base="$(sed -nE 's/^version:[[:space:]]*([0-9][0-9.]*)\+.*/\1/p' pubspec.yaml | head -1)"
+          build="$(sed -nE 's/^version:.*\+([0-9]+).*/\1/p' pubspec.yaml | head -1)"
+          if [ -z "$ver" ] || [ -z "$base" ] || [ -z "$build" ]; then
+            echo "::error::版本号解析失败（展示版本 / pubspec 基版本 / build）"
+            exit 1
+          fi
+          # 展示版本允许 4 段（1.0.2.001 = base 1.0.2 + 补丁位），
+          # 其余情况必须与 pubspec 基版本一致。
+          if [ "$ver" != "$base" ] && [ "${ver%.*}" != "$base" ]; then
+            echo "::error::展示版本（$ver）与 pubspec 基版本（$base）不一致"
+            exit 1
+          fi
           mpv_ver="$(jq -r '.pluginVersion' ext/plugin_mpv/app/src/main/assets/plugin.json)"
           if [ -z "$mpv_ver" ] || [ "$mpv_ver" = "null" ]; then echo "::error::plugin.json 解析不到 pluginVersion"; exit 1; fi
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$ver" ]; then
-            echo "::error::tag（$GITHUB_REF_NAME）与 pubspec 版本（v$ver）不一致：先升 pubspec + 建 docs/changelog/v$ver.md 再打 tag（发版三件事，见 docs/RELEASE.md）"
+            echo "::error::tag（$GITHUB_REF_NAME）与展示版本（v$ver）不一致：先升 build 号 + 改 android/version-name.txt + 建 docs/changelog/v$ver.md 再打 tag"
             exit 1
           fi
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "mpv_ver=$mpv_ver" >> "$GITHUB_OUTPUT"
 
       - name: 注入 debug keystore（本体 signingConfigs.debug 与插件 convention 共用 ~/.android/debug.keystore）
@@ -265,8 +277,8 @@ jobs:
       - name: 解析版本
         id: ver
         run: |
-          ver="$(sed -nE 's/^version:[[:space:]]*([0-9][0-9.]*)\+.*/\1/p' pubspec.yaml | head -1)"
-          if [ -z "$ver" ]; then echo "::error::无法从 pubspec.yaml 解析 version"; exit 1; fi
+          ver="$(tr -d '\r\n ' < android/version-name.txt)"
+          if [ -z "$ver" ]; then echo "::error::无法从 android/version-name.txt 解析展示版本"; exit 1; fi
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
 
       - name: 生成 SHA256SUMS（RELEASE.md 附件校验同款）

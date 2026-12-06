@@ -11,6 +11,7 @@ import 'package:ds_player/router/app_pages.dart';
 import 'package:ds_player/services/history_service.dart';
 import 'package:ds_player/services/media/image_cache.dart';
 import 'package:ds_player/services/site/site_service.dart';
+import 'package:ds_player/services/update/app_updater.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_background.dart';
 import 'package:ds_player/utils/app_colors.dart';
@@ -82,6 +83,7 @@ class _ProfilePageState extends State<ProfilePage> {
       'profile.menu.cache': _clearCache,
       'profile.menu.disclaimer': () => Get.toNamed(Routes.disclaimer),
       'profile.menu.changelog': () => Get.toNamed(Routes.changelog),
+      'profile.menu.update': AppUpdater.checkManually,
       'profile.menu.settings': () => Get.toNamed(Routes.settings),
       // 主题快捷区块（docs/ui/PROFILE-THEME-DESIGN.md）
       'profile.theme.more': () => Get.toNamed(Routes.settings, arguments: 2),
@@ -253,7 +255,7 @@ class _ProfilePageState extends State<ProfilePage> {
                             ),
                           ),
                           child: Text(
-                            Constants.appVersion,
+                            Constants.releaseVersion,
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w600,
@@ -1021,6 +1023,14 @@ class _ProfilePageState extends State<ProfilePage> {
           // 「系统可选开启的常驻底栏 tab」，开关就在外观页；没开就当作
           // 用户不需要这个功能，不在别处留后门入口。
           _cacheRow(context),
+          Container(height: 1, color: cs.outlineVariant),
+          _menuRow(
+            context,
+            icon: Icons.system_update_outlined,
+            title: '检查更新',
+            subtitle: '发现新版本可直接下载安装',
+            onTap: AppUpdater.checkManually,
+          ),
           Container(height: 1, color: cs.outlineVariant),
           _menuRow(
             context,

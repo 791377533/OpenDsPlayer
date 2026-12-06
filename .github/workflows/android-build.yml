@@ -92,8 +92,8 @@ jobs:
       - name: 解析版本
         id: ver
         run: |
-          ver="$(sed -nE 's/^version:[[:space:]]*([0-9][0-9.]*)\+.*/\1/p' pubspec.yaml | head -1)"
-          if [ -z "$ver" ]; then echo "::error::无法从 pubspec.yaml 解析 version"; exit 1; fi
+          ver="$(tr -d '\r\n ' < android/version-name.txt)"
+          if [ -z "$ver" ]; then echo "::error::无法从 android/version-name.txt 解析展示版本"; exit 1; fi
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
 
       - name: 构建本体 APK（app 已锁 arm64-v8a，勿加 --split-per-abi）

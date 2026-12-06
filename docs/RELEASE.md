@@ -26,7 +26,7 @@ export PATH="$PATH:<repo>/tools"    # nuget.exe（Windows WebView 相关构建�
 
 | 包 | 位置 | 规则 |
 |---|---|---|
-| 本体 | `pubspec.yaml` 的 `version`（Android versionName/versionCode 自动取；**以文件为准**，当前 `1.0.2+100`，随发版更新） | **open 版本策略（见文首 §产品线）**：从 `1.0.1` 起每次迭代叠加 `0.0.1`，补丁位满 10 自动进位（`1.0.9` → `1.1.0`）；build 号每次 +1，versionCode 紧贴 1.0.0（98）上递增 |
+| 本体 | `pubspec.yaml` 的 `version`（当前 `1.0.2+101`，build 号=versionCode）+ `android/version-name.txt`（展示版本，当前 `1.0.2.001`） | **open 版本策略（见文首 §产品线）**：从 `1.0.1` 起每次迭代叠加 `0.0.1`；Dart semver 不接受 4 段，补丁位需要细分时写进展示版本文件，Gradle 覆盖 Android versionName，Dart 侧同步 `Constants.releaseVersion`。tag 与产物名一律用展示版本；build 号每次 +1 |
 | 插件 | `plugin_mpv/app/build.gradle.kts` versionName | 跟 media_kit 内核档位（现 `1.0.1`），内核不变不发新（见 [PLUGIN-DISTRIBUTION.md](plugin/PLUGIN-DISTRIBUTION.md)） |
 | Windows | Inno Setup 读 pubspec 版本 | 同本体 |
 

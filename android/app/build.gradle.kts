@@ -114,7 +114,12 @@ android {
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
         // flag during build.
         versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        // 展示版本可含 4 段（1.0.2.001），pubspec 的 semver 不接受——
+        // 由 android/version-name.txt 单点注入；文件缺失时退回 pubspec。
+        versionName = rootProject.file("version-name.txt")
+            .takeIf { it.exists() }
+            ?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: flutter.versionName
         // 资源语言限定（docs/infra/APK-SIZE-20MB.md §4.3 微优化）
         resourceConfigurations += setOf("zh", "en")
         // 默认单 arm64-v8a 包；老电视盒子传 -PdsAbi=armeabi-v7a 出 32 位包

@@ -37,6 +37,7 @@ import 'package:ds_player/pages/detail/detail_controller.dart' show DetailArgs;
 import 'package:ds_player/pages/log/log_overlay_host.dart';
 import 'package:ds_player/router/app_pages.dart' show Routes;
 import 'package:ds_player/services/site/site_service.dart';
+import 'package:ds_player/services/update/app_updater.dart';
 import 'package:ds_player/services/web/web_window_bridge.dart';
 import 'package:ds_player/services/backup/backup_service.dart';
 import 'package:ds_player/utils/data_guard.dart';
@@ -223,6 +224,8 @@ Future<void> _bootstrap() async {
   try {
     Constants.appVersion = (await pkgFuture).version;
   } catch (_) {}
+  // 启动后静默检查一次 GitHub Release：有新版才弹窗，网络失败完全无感
+  unawaited(AppUpdater.checkOnStartup());
   try {
     await GStorage.init();
   } catch (e, s) {
