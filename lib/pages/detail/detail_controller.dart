@@ -624,6 +624,10 @@ class DetailController extends GetxController {
   final Map<String, T4PlayResult> _prefetched = <String, T4PlayResult>{};
   final Set<String> _prefetching = <String>{};
   bool _prefetchDraining = false;
+  /// 整部播完（末集结束 / 停止模式）后锁住预载队列：此时会清掉当集缓存，
+  /// generation 回调不能让队列把刚删的字节重新拉回来。下一次 playEpisode
+  /// 显式解锁。
+  bool _preloadStoppedAfterFinish = false;
 
   /// 每集字节缓存尝试次数：解析成功但下载失败（超时/超预算）的集需要重试，
   /// 否则选集面板永远灰着那一格（用户反馈「跳跃式缓存」）。设上限防死循环。
@@ -649,7 +653,8 @@ class DetailController extends GetxController {
   /// 读盘，删早了会掐断正在播的流。因此只删集号 < 当前集的缓存，当前集
   /// 原样保留。删除走 [VideoPreloadService.removeCache]，会递增代际并回调
   /// _onPreloadCacheChanged 让队列续跑（随后 _prefetched 里失效项被清掉）。
-  void _removeWatchedCache(int line, int episode) {
+  /// [includeCurrent] 只在整部播完、播放器已停的终局清理时置 true。
+  void _removeWatchedCache(int line, int episode, {bool includeCurrent = false}) {
     if (!Pref.shortDramaPreload) return;
     final prefix = '$line:';
     // 先收集再统一处理：必须从 _prefetched/cachedEpisodes 移除「之后」才删
@@ -660,7 +665,9 @@ class DetailController extends GetxController {
       final k = entry.key;
       if (!k.startsWith(prefix)) continue;
       final ep = int.tryParse(k.substring(prefix.length)) ?? -1;
-      if (ep < 0 || ep >= episode) continue;
+      // 默认只删集号 < 当前集（当前集可能正从 vp 代理读盘）；
+      // includeCurrent 仅供整部播完、内核已停的终局清理使用。
+      if (ep < 0 || (includeCurrent ? ep > episode : ep >= episode)) continue;
       cachedEpisodes.remove(k);
       _prefetched.remove(k);
       stale.add(entry.value);
@@ -668,6 +675,19 @@ class DetailController extends GetxController {
     for (final r in stale) {
       VideoPreloadService.removeCache(r.url, r.headers);
     }
+  }
+
+  /// 整部播完的终局清理：连最后一集的磁盘缓存一起删掉。
+  /// 先锁住预载队列再删——removeCache 的 generation 回调会重启队列，
+  /// 不锁的话队列会立刻把刚删的当集重新下回来。下一次 playEpisode 解锁。
+  void _clearFinishedEpisodeCache() {
+    if (!Pref.shortDramaPreload) return;
+    _preloadStoppedAfterFinish = true;
+    _removeWatchedCache(
+      lineIndex.value,
+      episodeIndex.value,
+      includeCurrent: true,
+    );
   }
 
   /// 已完成字节缓存、但还没播到的集（选集面板标绿用）。
@@ -701,10 +721,12 @@ class DetailController extends GetxController {
   /// 队列在每轮循环里重新计算从当前集往后的集，用户中途切集后自动跟到新位置。
   Future<void> _prefetchNext() async {
     if (!Pref.preloadNextEpisode && !Pref.shortDramaPreload) return;
-    if (_prefetchDraining) return;
+    if (_prefetchDraining || _preloadStoppedAfterFinish) return;
     _prefetchDraining = true;
     try {
       while (true) {
+        // 播完终局清理会置位：正在飞的队列也要立刻收手，别把刚清的集补回来
+        if (_preloadStoppedAfterFinish) break;
         // 缓存被清/被淘汰后 generation 递增：清掉失效的绿标与重试计数，
         // 让这些集重新进入队列。否则用户清缓存后队列误以为「都处理完了」，
         // 再也不往后预载（清图片缓存重启 controller 才恢复的现象即源于此）。
@@ -918,6 +940,8 @@ class DetailController extends GetxController {
     if (line >= lines.length) return;
     final episodes = lines[line].episodes;
     if (episode >= episodes.length) return;
+    // 新一轮播放解锁「播完停预载」闸门（含重播当集 / 续播下一部）
+    _preloadStoppedAfterFinish = false;
     // 匿名统计埋点（DISCLAIMER.md §9.1）：起播=「进详情→播放」主路径的真实
     // 第二行为（services/media/traffic_stat.dart）
     TrafficStat.onFeatureUse('#play');
@@ -2594,6 +2618,8 @@ class DetailController extends GetxController {
       case PlayRepeatMode.stop:
         _autoNextCounting = false; // 播完停止
         _musicVideoStopped();
+        // 播完即清：连当集缓存一起删，锁住预载队列防止回补
+        _clearFinishedEpisodeCache();
         _maybeAutoNextVod();
       case PlayRepeatMode.oneLoop:
         SmartDialog.showToast('单集循环');
@@ -2602,15 +2628,20 @@ class DetailController extends GetxController {
         final next = _seqNeighbor(1);
         if (next != null) {
           // 自动连播不再弹提示：切集画面本身即是反馈，toast 反而打断沉浸
+          // 切集时 playEpisode 会清掉「< 下一集」的缓存，末集自然包含在内
           playEpisode(lineIndex.value, next);
         } else if (repeatMode.value == PlayRepeatMode.listLoop &&
             playSequence().isNotEmpty) {
           SmartDialog.showToast('列表循环，从头播放');
+          // 末集回卷到第一集：playEpisode(0) 删不到任何「< 0」的集，
+          // 先按终局清掉刚播完的当集，再从头起播。
+          _clearFinishedEpisodeCache();
           playEpisode(lineIndex.value, playSequence().first);
         } else {
           _autoNextCounting = false;
           SmartDialog.showToast('播放完毕');
           _musicVideoStopped();
+          _clearFinishedEpisodeCache();
           _maybeAutoNextVod();
         }
     }
