@@ -200,9 +200,9 @@ jobs:
         id: ver
         shell: pwsh
         run: |
-          $m = Select-String -Path pubspec.yaml -Pattern '(?m)^version:\s*([0-9][0-9.]*)\+'
-          if (-not $m) { Write-Error '无法从 pubspec.yaml 解析 version'; exit 1 }
-          "ver=$($m.Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+          $ver = (Get-Content -Path android/version-name.txt -Raw).Trim()
+          if (-not $ver) { Write-Error '无法从 android/version-name.txt 解析展示版本'; exit 1 }
+          "ver=$ver" >> $env:GITHUB_OUTPUT
 
       - name: mdk-sdk 缓存（fvp CMake 构建期依赖，命中免 SourceForge 下载）
         uses: actions/cache@v4
