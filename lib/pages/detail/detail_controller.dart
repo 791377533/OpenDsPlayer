@@ -1710,7 +1710,7 @@ class DetailController extends GetxController {
           // 从当前集开始缓存：复用兜底嗅探出的直链，别再解析一遍
           _prefetched['${lineIndex.value}:${episodeIndex.value}'] = T4PlayResult(
             type: PlayType.direct,
-            url: sniffed!.url!,
+            url: sniffed.url!,
             headers: mergeSniffHeaders(result.headers, sniffed.headers),
           );
           unawaited(_prefetchNext());
