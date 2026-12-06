@@ -1213,7 +1213,7 @@ class DetailController extends GetxController {
       // 只删集号 < 当前集的，当前集可能正从 vp 代理读盘，原样保留。
       // 代际守卫：过期编排不得替新编排删缓存。
       if (seq == _playSeq && watchedCleanupEpisode != null) {
-        _removeWatchedCache(line, watchedCleanupEpisode!);
+        _removeWatchedCache(line, watchedCleanupEpisode);
       }
     }
   }
