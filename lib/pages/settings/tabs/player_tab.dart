@@ -377,7 +377,7 @@ class _PlayerTabState extends State<PlayerTab> {
             (v) {
               Pref.shortDramaPreload = v;
               SmartDialog.showToast(
-                  v ? '已开启：当前集较短时自动缓存下一集' : '已关闭：不再后台缓存视频');
+                  v ? '已开启：从当前集开始往后自动缓存' : '已关闭：不再后台缓存视频');
             },
           ),
           ListTile(

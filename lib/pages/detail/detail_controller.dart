@@ -617,8 +617,8 @@ class DetailController extends GetxController {
     return target;
   }
 
-  /// 预解析缓存（移植老三影视 drama_page 的预取思路）：本集开播后
-  /// 依次预取播放序列中后面所有集，切集命中时跳过 resolver.resolve。
+  /// 预解析缓存（移植老三影视 drama_page 的预取思路）：点哪一集就从哪一集
+  /// 开始，依次预取播放序列中从当前集往后的所有集，切集命中时跳过 resolver.resolve。
   /// 短剧预载在解析产物落袋后再拉视频字节；嗅探型无法后台预取，跳过。
   /// key = lineIndex:episodeIndex，保留多集结果供后续切集直接命中。
   final Map<String, T4PlayResult> _prefetched = <String, T4PlayResult>{};
@@ -667,8 +667,9 @@ class DetailController extends GetxController {
     return indices;
   }
 
-  /// 开播后启动/续跑串行预取队列：一次只解析一集，避免瞬间打爆源站。
-  /// 队列在每轮循环里重新计算后续集，用户中途切集后自动跟到新位置。
+  /// 起播后启动/续跑串行预取队列：从当前集（用户点的那集）开始，
+  /// 一次只解析一集，避免瞬间打爆源站。
+  /// 队列在每轮循环里重新计算从当前集往后的集，用户中途切集后自动跟到新位置。
   Future<void> _prefetchNext() async {
     if (!Pref.preloadNextEpisode && !Pref.shortDramaPreload) return;
     if (_prefetchDraining) return;
@@ -700,10 +701,12 @@ class DetailController extends GetxController {
         if (lineIdx >= lines.length) break;
         final seq = playSequence();
         final pos = seq.indexOf(episodeIndex.value);
-        if (pos < 0 || pos + 1 >= seq.length) break;
+        if (pos < 0 || pos >= seq.length) break;
         String? key;
         int? episode;
-        for (final ep in seq.skip(pos + 1)) {
+        // 从当前集开始（含当前集）：用户点哪集就从哪集缓存，
+        // 已播/跳过的集由下面的进度复核挡掉，不会倒回去补。
+        for (final ep in seq.skip(pos)) {
           final k = '$lineIdx:$ep';
           if (_prefetching.contains(k)) continue;
           final cached = _prefetched[k];
@@ -778,7 +781,8 @@ class DetailController extends GetxController {
       }
       // 解析期间用户可能已连播/跳过好几集：落盘前再校验一次，别把流量
       // 花在已经播过的集上，更不能在播过之后把绿标重新贴回去。
-      if (lineIdx != lineIndex.value || episode <= episodeIndex.value) return;
+      // 当前集也在缓存范围内（点哪集从哪集开始），只允许漏掉已经播过的集
+      if (lineIdx != lineIndex.value || episode < episodeIndex.value) return;
       // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集。
       // 必须 await：否则队列会一边解析下一集、一边并行下载多集字节，
       // 与当前集播放抢带宽/连接（HLS 尤其明显，表现为正片转圈）。
@@ -800,9 +804,10 @@ class DetailController extends GetxController {
     if (!Pref.shortDramaPreload) return;
     if (result.type != PlayType.direct || !result.url.startsWith('http')) return;
     // 下载可能耗时数十秒：入口和落盘后都要按「当前播放进度」复核。
-    // 只缓存真正还没播的集，避免播过之后异步落盘把绿标贴回旧集。
+    // 从用户点的当集开始缓存（fromEpisode == 当前集允许），
+    // 但已经播过/跳过的集不再补，避免异步落盘把绿标贴回旧集。
     if (lineIndex.value.toString() != key.split(':').first ||
-        fromEpisode <= episodeIndex.value) {
+        fromEpisode < episodeIndex.value) {
       return;
     }
     final limit = Pref.shortDramaPreloadMinutes;
@@ -830,7 +835,7 @@ class DetailController extends GetxController {
     if (ok &&
         VideoPreloadService.isReady(result.url, result.headers) &&
         lineIndex.value.toString() == key.split(':').first &&
-        fromEpisode > episodeIndex.value) {
+        fromEpisode >= episodeIndex.value) {
       cachedEpisodes.add(key);
     }
   }
@@ -1107,6 +1112,9 @@ class DetailController extends GetxController {
         // 产物为音频直链 → MusicController 接管（整季懒解析入队），不创建
         // 视频内核。分流判定收口此处，禁止散落选集面板/列表入口
         if (await _tryMusicTakeover(result)) return;
+        // 本集解析产物留一份给预载队列：现在从当前集开始缓存，
+        // 直接复用这份结果，别为正在播的集再打一次解析接口。
+        _prefetched['$line:$episode'] = result;
         _startDanmakuLoad(result);
         // 视频内容才创建内核（阅读源预判豁免，docs/reader/READER-DESIGN.md §3.6）
         final plPlayer = await ensureLiveKernel(result: result);
@@ -1699,6 +1707,12 @@ class DetailController extends GetxController {
               target:
                   '${site.name}·${vod.vodName} ${lines[lineIndex.value].episodes[episodeIndex.value].name}',
               after: {'via': 'jx-sniff'});
+          // 从当前集开始缓存：复用兜底嗅探出的直链，别再解析一遍
+          _prefetched['${lineIndex.value}:${episodeIndex.value}'] = T4PlayResult(
+            type: PlayType.direct,
+            url: sniffed!.url!,
+            headers: mergeSniffHeaders(result.headers, sniffed.headers),
+          );
           unawaited(_prefetchNext());
         } else if (sniffed?.switchLine == true) {
           resolving.value = false;
@@ -1761,6 +1775,8 @@ class DetailController extends GetxController {
         target:
             '${site.name}·${vod.vodName} ${lines[lineIndex.value].episodes[episodeIndex.value].name}',
         after: {'via': 'jx:${parser.name}'});
+    // 从当前集开始缓存：复用解析出的直链，别再解析一遍
+    _prefetched['${lineIndex.value}:${episodeIndex.value}'] = directResult;
     unawaited(_prefetchNext());
   }
 
