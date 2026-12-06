@@ -163,7 +163,7 @@ abstract final class AppUpdater {
     }
     final file = File('${(await getTemporaryDirectory()).path}/'
         'dsplayer-update-${rel.version}.apk');
-    if (!await file.exists()) {
+    if (!file.existsSync()) {
       SmartDialog.showToast('更新包丢失，请重试');
       return;
     }
@@ -188,12 +188,12 @@ abstract final class AppUpdater {
       final tmp = await getTemporaryDirectory();
       final file = File('${tmp.path}/dsplayer-update-${rel.version}.apk');
       // 已完整下载过就直接复用，弱网重进不必再拉一遍
-      if (await file.exists() &&
-          (rel.sizeBytes == null || await file.length() == rel.sizeBytes)) {
+      if (file.existsSync() &&
+          (rel.sizeBytes == null || file.lengthSync() == rel.sizeBytes)) {
         return null;
       }
       final part = File('${file.path}.part');
-      if (await part.exists()) await part.delete();
+      if (part.existsSync()) part.deleteSync();
       final res = await _dio.get<List<int>>(
         rel.url,
         options: Options(
@@ -213,7 +213,7 @@ abstract final class AppUpdater {
       if (bytes == null || bytes.isEmpty) return '下载失败，请重试';
       await part.writeAsBytes(bytes, flush: true);
       if (rel.sizeBytes != null && bytes.length != rel.sizeBytes) {
-        await part.delete();
+        part.deleteSync();
         return '更新包不完整，请重试';
       }
       await part.rename(file.path);
