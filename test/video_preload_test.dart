@@ -41,13 +41,13 @@ void main() {
   });
 
   group('时长档位判定', () {
-    test('时长上限换算字节预算，1~600 分钟钳制', () {
+    test('时长上限换算字节预算，1~6000 分钟钳制', () {
       expect(VideoPreloadService.maxBytesForMinutes(15),
           15 * 4 * 1024 * 1024);
       expect(VideoPreloadService.maxBytesForMinutes(0),
           VideoPreloadService.maxBytesForMinutes(1));
-      expect(VideoPreloadService.maxBytesForMinutes(999),
-          VideoPreloadService.maxBytesForMinutes(600));
+      expect(VideoPreloadService.maxBytesForMinutes(9999),
+          VideoPreloadService.maxBytesForMinutes(6000));
     });
 
     test('当前集时长未知或超档位不预载；等于边界可预载', () {

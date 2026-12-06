@@ -383,7 +383,7 @@ class _PlayerTabState extends State<PlayerTab> {
           ListTile(
             dense: true,
             title: const Text('预载时长上限', style: TextStyle(fontSize: 13)),
-            subtitle: const Text('每集时长需短于这个时间才缓存（1–600 分钟，可输入）',
+            subtitle: const Text('每集时长需短于这个时间才缓存（1–6000 分钟，可输入）',
                 style: TextStyle(fontSize: 11)),
             trailing: TextButton(
               onPressed: () => _showNumberDialog(
@@ -391,7 +391,7 @@ class _PlayerTabState extends State<PlayerTab> {
                 unit: '分钟',
                 current: Pref.shortDramaPreloadMinutes,
                 min: 1,
-                max: 600,
+                max: 6000,
                 onSaved: (v) => Pref.shortDramaPreloadMinutes = v,
               ),
               child: Text('${Pref.shortDramaPreloadMinutes} 分钟'),

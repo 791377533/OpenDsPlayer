@@ -1483,16 +1483,16 @@ abstract final class Pref {
       _setting.put(SettingBoxKey.shortDramaPreload, v);
 
   /// 短剧预载时长上限（分钟）：当前集时长不超档位才预载，默认 15
-  /// 范围 1–600（设置页可输入任意数字）
+  /// 范围 1–6000（100 小时，设置页可输入任意数字）
   static int get shortDramaPreloadMinutes {
     final v = (_setting.get(SettingBoxKey.shortDramaPreloadMinutes,
                 defaultValue: 15) as num)
             .toInt();
-    return v.clamp(1, 600).toInt();
+    return v.clamp(1, 6000).toInt();
   }
 
   static set shortDramaPreloadMinutes(int v) =>
-      _setting.put(SettingBoxKey.shortDramaPreloadMinutes, v.clamp(1, 600));
+      _setting.put(SettingBoxKey.shortDramaPreloadMinutes, v.clamp(1, 6000));
 
   /// 短剧预载缓存大小上限（MB）：缓存总量触及即淘汰最旧的，默认 2048（2GB）
   /// 范围 100–20480（100MB–20GB，设置页可输入任意数字）

@@ -79,9 +79,9 @@ abstract final class VideoPreloadService {
   }
 
   /// 时长上限 → 单集预载字节预算（4MB/分钟 ≈ 0.5 Mbps 的短剧档）。
-  /// 上限放宽到 600 分钟（10 小时），跟随设置页可输入的分钟数。
+  /// 上限放宽到 6000 分钟（100 小时），跟随设置页可输入的分钟数。
   static int maxBytesForMinutes(int minutes) {
-    final m = minutes.clamp(1, 600);
+    final m = minutes.clamp(1, 6000);
     return m * 4 * 1024 * 1024;
   }
 
@@ -90,7 +90,7 @@ abstract final class VideoPreloadService {
     required int currentSeconds,
     required int limitMinutes,
   }) {
-    final limit = limitMinutes.clamp(1, 600);
+    final limit = limitMinutes.clamp(1, 6000);
     return currentSeconds > 0 && currentSeconds <= limit * 60;
   }
 
@@ -140,6 +140,81 @@ abstract final class VideoPreloadService {
     }
     return total.round();
   }
+
+  /// 渐进 MP4 的时长（秒）：扫描顶层 box 找 moov→mvhd，读 timescale/duration。
+  /// faststart（moov 在头）与 moov 在尾都支持；解析不出返回 null（不阻断预载）。
+  /// 用于「时长上限对 MP4 也生效」：下载落盘后据此判定超档位即删除。
+  static int? mp4DurationSeconds(File file) {
+    try {
+      final raf = file.openSync();
+      try {
+        final size = raf.lengthSync();
+        var pos = 0;
+        while (pos + 8 <= size) {
+          raf.setPositionSync(pos);
+          final hdr = raf.readSync(8);
+          var boxSize = _be32(hdr, 0);
+          var headerLen = 8;
+          if (boxSize == 1) {
+            final ext = raf.readSync(8);
+            boxSize = _be64(ext, 0);
+            headerLen = 16;
+          } else if (boxSize == 0) {
+            boxSize = size - pos;
+          }
+          if (boxSize < headerLen || pos + boxSize > size) return null;
+          final type = String.fromCharCodes(hdr.sublist(4, 8));
+          if (type == 'moov') {
+            final dur = _mvhdDuration(raf, pos + headerLen, pos + boxSize);
+            if (dur != null) return dur;
+          }
+          pos += boxSize;
+        }
+      } finally {
+        raf.closeSync();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static int? _mvhdDuration(RandomAccessFile raf, int start, int end) {
+    var p = start;
+    while (p + 8 <= end) {
+      raf.setPositionSync(p);
+      final hdr = raf.readSync(8);
+      var sz = _be32(hdr, 0);
+      var hl = 8;
+      if (sz == 1) {
+        final ext = raf.readSync(8);
+        sz = _be64(ext, 0);
+        hl = 16;
+      } else if (sz == 0) {
+        sz = end - p;
+      }
+      if (sz < hl || p + sz > end) return null;
+      final type = String.fromCharCodes(hdr.sublist(4, 8));
+      if (type == 'mvhd') {
+        raf.setPositionSync(p + hl);
+        final ver = raf.readSync(1).first;
+        // rest 从 flags 起：v0 = flags(3)+creation(4)+mod(4)+timescale(4)+duration(4)=19B
+        // v1 = flags(3)+creation(8)+mod(8)+timescale(4)+duration(8)=31B
+        final rest = raf.readSync(ver == 1 ? 31 : 19);
+        final tsOff = ver == 1 ? 19 : 11;
+        final durOff = tsOff + 4;
+        final ts = _be32(rest, tsOff);
+        final du = ver == 1 ? _be64(rest, durOff) : _be32(rest, durOff);
+        return ts > 0 ? (du / ts).round() : null;
+      }
+      p += sz;
+    }
+    return null;
+  }
+
+  static int _be32(List<int> b, int o) =>
+      (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
+
+  static int _be64(List<int> b, int o) =>
+      (_be32(b, o) << 32) | _be32(b, o + 4);
 
   /// 是否已完整预载（元信息 done=true 且文件非空）。
   static bool isReady(String url, Map<String, String> headers) =>
@@ -304,7 +379,22 @@ abstract final class VideoPreloadService {
         }
         return used > 0;
       }
-      return await _saveResponse(resp: resp, key: key, maxBytes: maxBytes);
+      final saved = await _saveResponse(resp: resp, key: key, maxBytes: maxBytes);
+      if (saved && maxSeconds > 0) {
+        // 时长上限对 MP4 也生效：整集已落盘，读 moov/mvhd 拿准确时长。
+        // 超档位就把刚下的字节删掉（含元信息），返回 false 让上层别贴绿标；
+        // 解析不出时长（非标准 MP4/裸流）则放行，不因探测能力缺失阻断缓存。
+        final bin = _file('$key.bin');
+        final dur = mp4DurationSeconds(bin);
+        if (dur != null && dur > maxSeconds) {
+          _removeSidecars(bin);
+          try {
+            bin.deleteSync();
+          } catch (_) {}
+          return false;
+        }
+      }
+      return saved;
     } catch (_) {
       return false;
     } finally {
