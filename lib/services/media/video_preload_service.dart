@@ -334,7 +334,7 @@ abstract final class VideoPreloadService {
         'bytes': total,
         'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
       }));
-      _evict();
+      _evict(protectedKey: key);
       return true;
     } catch (_) {
       try {
@@ -345,20 +345,27 @@ abstract final class VideoPreloadService {
     }
   }
 
-  /// 总量超过本轮总预算时按最旧优先淘汰（当前预载文件刚写过，不会被淘汰）。
-  static void _evict() {
+  /// 总量超过本轮总预算时按最旧优先淘汰（LRU）。
+  /// 旧实现按「最新优先」排序，结果每次都是刚下好的那一集被删掉：
+  /// 缓存卡在上限附近、新集永远缓存不进去，只能手动清缓存才恢复。
+  /// protectedKey 是刚落盘的集，即使时间戳相同也不会被误删。
+  static void _evict({String? protectedKey}) {
     final dir = Directory(cacheRoot);
     if (!dir.existsSync()) return;
+    final protectedPath =
+        protectedKey == null ? null : _file('$protectedKey.bin').path;
     final files = dir
         .listSync()
         .whereType<File>()
         .where((f) => f.path.endsWith('.bin'))
         .toList()
-      ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+      // 关键：最旧在前，先淘汰已播过的老集
+      ..sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
     var total = files.fold<int>(0, (sum, f) => sum + f.lengthSync());
     var evicted = false;
     for (final f in files) {
       if (total <= _totalBudgetBytes) break;
+      if (protectedPath != null && f.path == protectedPath) continue;
       total -= f.lengthSync();
       _removeSidecars(f);
       try {
@@ -552,7 +559,7 @@ abstract final class VideoPreloadService {
             'bytes': total,
             'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
           }));
-          _evict();
+          _evict(protectedKey: key);
         } else if (part.existsSync()) {
           part.deleteSync();
         }
