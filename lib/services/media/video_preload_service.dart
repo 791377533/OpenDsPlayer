@@ -302,6 +302,7 @@ abstract final class VideoPreloadService {
       final k = e['k']?.toString() ?? '';
       if (!_keyRe.hasMatch(k)) continue;
       out.add(_SegmentInfo(
+        '',
         k,
         (num.tryParse(e['s']?.toString() ?? '') ?? 0).toDouble(),
         (num.tryParse(e['b']?.toString() ?? '') ?? 0).toInt(),
@@ -357,7 +358,7 @@ abstract final class VideoPreloadService {
         continue;
       }
       final abs = base.resolve(raw).toString();
-      out.add(_SegmentInfo(cacheKey(abs, headers), seconds));
+      out.add(_SegmentInfo(abs, cacheKey(abs, headers), seconds));
       seconds = 0;
     }
     return out;
@@ -1017,11 +1018,12 @@ abstract final class VideoPreloadService {
 
 /// m3u8 分片进度：EXTINF 时长决定它在整集中的权重，bytes 为已落盘字节。
 class _SegmentInfo {
+  final String url;
   final String key;
   final double seconds;
   int bytes;
 
-  _SegmentInfo(this.key, this.seconds, [this.bytes = 0]);
+  _SegmentInfo(this.url, this.key, this.seconds, [this.bytes = 0]);
 }
 
 /// 单集下载进度快照（已下字节 / 总字节）。
