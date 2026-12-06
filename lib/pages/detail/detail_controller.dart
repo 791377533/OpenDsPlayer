@@ -226,6 +226,29 @@ class DetailController extends GetxController {
   final currentPlayResult = Rxn<T4PlayResult>();
   final qualityIndex = 0.obs;
 
+  /// 进度条实时绿：每 400ms 按当前集预载下载进度换算成秒写入内核。
+  /// 只在短剧预载开启、当前集是直链时工作；切集/起播先清零旧值。
+  Timer? _cacheProgressTimer;
+
+  void _startCacheProgressTicker() {
+    _cacheProgressTimer?.cancel();
+    _cacheProgressTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
+      if (_closed || !Pref.shortDramaPreload) return;
+      final p = player;
+      final r = currentPlayResult.value;
+      if (p == null || r == null || r.type != PlayType.direct) return;
+      final dur = p.duration.value;
+      if (dur <= 0) return;
+      // r.url 命中缓存后是 /vp/ 代理；用 rawUrl/rawHeaders 还原预载键。
+      final url = r.rawUrl ?? r.url;
+      final headers = r.rawHeaders ?? r.headers;
+      final fraction = VideoPreloadService.cachedFraction(url, headers);
+      final sec = (dur * fraction).round();
+      // 同值不写：避免 GetX 每 400ms 无谓通知导致进度条重建
+      if (p.cachedUntil.value != sec) p.cachedUntil.value = sec;
+    });
+  }
+
   /// 选集面板「显示」顺序：正序/倒序，仅影响选集列表的排版。
   /// 播放方向恒按集号由小到大：playPrev / playNext / 自动连播 / 预取下一集
   /// 一律走原始索引序列，不随显示倒序翻转（2026-12-01 用户拍板：倒序下
@@ -389,6 +412,7 @@ class DetailController extends GetxController {
     NetSpeedMonitor.start();
     BackgroundPlay.startIfEnabled();
     VideoPreloadService.addCacheListener(_onPreloadCacheChanged);
+    _startCacheProgressTicker();
     // 定时关闭服务回调注入（全局单例，DetailController 存续期间有效）：
     // pause/isPlaying 直接走当前内核实例（静态 currentKernel 只有 Exo
     // 赋值，MPV 走静态通道恒 null——真机实测到点暂停失效），
@@ -895,7 +919,10 @@ class DetailController extends GetxController {
       // 按新 URL 重算，不会把绿标残留到下一集。
       if (fromEpisode == episodeIndex.value) {
         final p = player;
-        if (p != null) p.isFullyCached.value = true;
+        if (p != null) {
+          p.isFullyCached.value = true;
+          p.cachedUntil.value = p.duration.value;
+        }
       }
     }
   }
@@ -2428,6 +2455,8 @@ class DetailController extends GetxController {
     // 进度条据此把整条标绿（用户口径「已缓存就整条绿」）。每次起播重算。
     plPlayer.isFullyCached.value =
         url.startsWith('http://127.0.0.1:') && url.contains('/vp/');
+    // 切集重置：旧集「缓存到哪」的秒数不能残留到新集；新集进度由 ticker 重算。
+    plPlayer.cachedUntil.value = 0;
     // 视频互斥（docs/music/MUSIC-PLAYER-DESIGN.md §三）：视频起播让渡音频焦点，
     // 返回不自动恢复
     if (Get.isRegistered<MusicController>()) {
@@ -3212,6 +3241,7 @@ class DetailController extends GetxController {
     _closed = true;
     _record();
     VideoPreloadService.removeCacheListener(_onPreloadCacheChanged);
+    _cacheProgressTimer?.cancel();
     _disarmFirstFrameWatch(); // 宿主销毁：在飞 watchdog 一并取消
     _dsWorker?.dispose();
     _musicIndexWorker?.dispose();

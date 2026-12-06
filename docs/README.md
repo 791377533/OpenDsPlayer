@@ -332,6 +332,7 @@
 | [docs/changelog/v0.4.3.md](changelog/v0.4.3.md) | v0.4.3 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
 | [docs/changelog/v1.0.2.002.md](changelog/v1.0.2.002.md) | v1.0.2.002 版本档案（点播当集缓存完成补绿） | 版本档案 |
+| [docs/changelog/v1.0.2.003.md](changelog/v1.0.2.003.md) | v1.0.2.003 版本档案（进度条按缓存进度实时标绿） | 版本档案 |
 | [docs/changelog/v1.0.2.001.md](changelog/v1.0.2.001.md) | v1.0.2.001 版本档案（应用内自动更新 + 末集播完清缓存） | 版本档案 |
 | [docs/changelog/v1.0.2.md](changelog/v1.0.2.md) | v1.0.2 版本档案（流程维护版：无用户可感知变化，发版链路自动化上线，产物与手工出包同参） | 版本档案 |
 | [docs/changelog/v1.0.1.md](changelog/v1.0.1.md) | v1.0.1 版本档案（DsPlayer Open 首版：相比 1.0.0 的新增/变化 + 去授权化 + 覆盖升级） | 版本档案 |

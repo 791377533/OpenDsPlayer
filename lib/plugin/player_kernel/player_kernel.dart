@@ -278,6 +278,11 @@ abstract class PlayerKernel extends GetxController {
   /// 当前集是否命中短剧预载缓存（整集已落盘本机）——进度条整条标绿用。
   /// 由宿主起播时按最终播放 URL 是否走本机回环代理置位，每次起播重算。
   final RxBool isFullyCached = false.obs;
+
+  /// 当前集「已缓存到」的秒数（短剧预载下载进度，未缓存完也实时标绿）。
+  /// 宿主定时按 VideoPreloadService.cachedFraction × 本集时长写入；
+  /// 切集/起播重置为 0。进度条取 max(内核缓冲, 本值)。
+  final RxInt cachedUntil = 0.obs;
   Duration? seekToPos;
   bool hasToasted = false;
   final RxBool isVertical = false.obs;

@@ -95,11 +95,15 @@ class KernelProgressBar extends StatelessWidget {
     return Obx(
       () => ProgressBar(
         progress: kernel.position.value,
-        // 已缓冲未播放段标绿。命中短剧预载缓存（整集已落盘）时，
-        // buffered 直接铺满到 duration，进度条整条变绿；否则只显示
-        // ExoPlayer 正常缓冲窗口那一小截绿。
-        buffered:
-            kernel.isFullyCached.value ? kernel.duration.value : kernel.buffered.value,
+        // 已缓冲未播放段标绿。三段取最大：
+        // ① 整集预载命中 → 铺满 duration（整条绿）；
+        // ② 短剧预载下载中 → cachedUntil 实时跟进（缓存到哪绿到哪）；
+        // ③ ExoPlayer 正常缓冲窗口那一小截。
+        buffered: kernel.isFullyCached.value
+            ? kernel.duration.value
+            : (kernel.cachedUntil.value > kernel.buffered.value
+                ? kernel.cachedUntil.value
+                : kernel.buffered.value),
         total: kernel.duration.value,
         progressBarColor: const Color(0xFF1677FF),
         baseBarColor: const Color(0x3DFFFFFF),

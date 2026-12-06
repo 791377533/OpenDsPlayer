@@ -40,6 +40,16 @@ void main() {
     });
   });
 
+  group('下载进度（进度条实时标绿）', () {
+    test('无下载记录的键进度为 0，非法键也为 0', () {
+      expect(VideoPreloadService.cachedFractionFor('not-a-sha1'), 0);
+      expect(
+          VideoPreloadService.cachedFraction(
+              'https://example.com/never-warmed.mp4', const {}),
+          0);
+    });
+  });
+
   group('时长档位判定', () {
     test('时长上限换算字节预算，1~6000 分钟钳制', () {
       expect(VideoPreloadService.maxBytesForMinutes(15),

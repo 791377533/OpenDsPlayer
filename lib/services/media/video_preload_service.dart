@@ -30,6 +30,13 @@ abstract final class VideoPreloadService {
   static HttpServer? _server;
   static Future<int>? _starting;
 
+  /// 单集实时下载进度（key → 已下字节/总字节）。_saveResponse 边下边更新，
+  /// 详情页进度条据此把「缓存到哪就绿到哪」画出来（不再等整集落盘）。
+  /// 纯内存态：App 重启后未完成的 .part 无进度记录，退化为 0，重新起播即重下。
+  static final Map<String, _DownloadProgress> _progress =
+      <String, _DownloadProgress>{};
+
+
   /// 缓存代际：每次 clearCache()/淘汰实际删文件时递增。
   /// DetailController 据此感知「磁盘字节已不在」，清掉内存里的 _prefetched/
   /// cachedEpisodes 标记并重新触发预载队列——否则清缓存/淘汰后队列误以为
@@ -220,6 +227,19 @@ abstract final class VideoPreloadService {
   static bool isReady(String url, Map<String, String> headers) =>
       isKeyReady(cacheKey(url, headers));
 
+  /// 当前缓存进度 0.0~1.0（进度条实时标绿用）。整集已落盘 = 1.0；
+  /// 下载中 = 已下字节/总字节；无记录 = 0。调用方乘本集时长换算成秒。
+  static double cachedFraction(String url, Map<String, String> headers) =>
+      cachedFractionFor(cacheKey(url, headers));
+
+  static double cachedFractionFor(String key) {
+    if (!_keyRe.hasMatch(key)) return 0;
+    if (isKeyReady(key)) return 1.0;
+    final p = _progress[key];
+    if (p == null || p.total <= 0 || p.bytes <= 0) return 0;
+    return (p.bytes / p.total).clamp(0.0, 1.0);
+  }
+
   static bool isKeyReady(String key) {
     if (!_keyRe.hasMatch(key)) return false;
     final f = _file('$key.bin');
@@ -263,6 +283,7 @@ abstract final class VideoPreloadService {
         } catch (_) {}
       }
     }
+    _progress.clear();
     if (freed > 0) {
       cacheGeneration++;
       _notifyCacheChanged();
@@ -295,6 +316,7 @@ abstract final class VideoPreloadService {
         } catch (_) {}
       }
     }
+    _progress.remove(key);
     if (freed > 0) {
       cacheGeneration++;
       _notifyCacheChanged();
@@ -436,12 +458,20 @@ abstract final class VideoPreloadService {
     final part = _file('$key.part');
     final sink = part.openWrite();
     var total = 0;
+    // 进度条实时标绿：以 Content-Length 为分母。拿不到长度（chunked）时
+    // 分母回退到单集字节预算，至少能给出单调增长的相对进度。
+    final declared = int.tryParse(
+            resp.headers.value(HttpHeaders.contentLengthHeader) ?? '') ??
+        0;
+    _progress[key] = _DownloadProgress(0, declared > 0 ? declared : maxBytes);
     try {
       await for (final chunk in resp) {
         total += chunk.length;
+        _progress[key] = _DownloadProgress(total, declared > 0 ? declared : maxBytes);
         if (total > maxBytes) {
           await sink.close();
           if (part.existsSync()) part.deleteSync();
+          _progress.remove(key);
           return false;
         }
         sink.add(chunk);
@@ -456,6 +486,8 @@ abstract final class VideoPreloadService {
         'bytes': total,
         'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
       }));
+      // 落盘完成：进度置满（isReady 也会返回 1.0，双保险）
+      _progress[key] = _DownloadProgress(total, total);
       _evict(protectedKey: key);
       return true;
     } catch (_) {
@@ -463,6 +495,7 @@ abstract final class VideoPreloadService {
         await sink.close();
       } catch (_) {}
       if (part.existsSync()) part.deleteSync();
+      _progress.remove(key);
       return false;
     }
   }
@@ -493,6 +526,7 @@ abstract final class VideoPreloadService {
       try {
         f.deleteSync();
         evicted = true;
+        _progress.remove(f.uri.pathSegments.last.replaceFirst(RegExp(r'\.bin$'), ''));
       } catch (_) {}
     }
     // 淘汰删了文件 → 代际+1，让 UI/队列同步清掉这些集的绿标并续跑预载。
@@ -706,6 +740,13 @@ abstract final class VideoPreloadService {
       unawaited(res.close());
     } catch (_) {}
   }
+}
+
+/// 单集下载进度快照（已下字节 / 总字节）。
+class _DownloadProgress {
+  final int bytes;
+  final int total;
+  const _DownloadProgress(this.bytes, this.total);
 }
 
 /// 解析 HTTP Range（bytes=a-b / bytes=-n / bytes=n-），越界返回 null。
