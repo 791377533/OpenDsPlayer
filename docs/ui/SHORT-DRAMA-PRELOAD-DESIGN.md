@@ -25,6 +25,7 @@
 3. **播放**：`playableUrl()` 懒起 127.0.0.1 回环 `HttpServer`，源 URL 与请求头编码进 query；`DetailController` 在直链分支命中缓存时把播放地址换成代理地址，请求头清空由代理注入，原始地址留 `rawUrl/rawHeaders` 供直连自愈。
 4. **命中**：完整缓存按标准 Range（含后缀范围）回 206，非法范围回 416；未命中透明回源并顺带落盘。m3u8 清单里每个分片地址改写成回环代理地址，分片请求同样走缓存。
 5. **清理/淘汰**：`cacheSizeBytes()` / `clearCache()` 供设置页展示；总量上限由设置页填入（100–20480MB），新集落盘后按**最旧优先**（LRU）淘汰，刚写入的集受保护；淘汰会增加 cacheGeneration 并通知预载队列续跑。
+6. **已看过即删**：`DetailController` 在起播完成（`playEpisode` 的 finally）后调用 `_removeWatchedCache()`，按 `line:` 前缀删除**集号 < 当前集**的所有缓存（其绿标此前已被移除）——只保留「当前集及之后未播」的字节，形成真正的滚动窗口，不必等缓存上限淘汰或手动清理。删除走 `VideoPreloadService.removeCache(url, headers)` / `removeKey(sha1)`，只删该集主缓存键的 .bin/.json/.part，同样递增 cacheGeneration 通知队列。实现上先移除内存标记再删文件，避免队列 generation 检查把刚删的集误判为「被淘汰」重新缓存；当前集可能正从 `127.0.0.1/vp` 读盘，绝不删除（只删 ep < 当前集）。
 
 ## 三、已知限制
 

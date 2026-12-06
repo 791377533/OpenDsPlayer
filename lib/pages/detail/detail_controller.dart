@@ -641,6 +641,35 @@ class DetailController extends GetxController {
     unawaited(_prefetchNext());
   }
 
+  /// 已看过（标记已清除）的集，其磁盘缓存也要删除，形成真正的滚动窗口：
+  /// 只保留「当前集及之后未播」的字节，身后的缓存随播放推进即时释放，
+  /// 不必等缓存大小上限触发淘汰，也不用手动点清理。
+  ///
+  /// 时机：必须在起播「成功之后」调用——命中缓存的当前集正从 127.0.0.1/vp
+  /// 读盘，删早了会掐断正在播的流。因此只删集号 < 当前集的缓存，当前集
+  /// 原样保留。删除走 [VideoPreloadService.removeCache]，会递增代际并回调
+  /// _onPreloadCacheChanged 让队列续跑（随后 _prefetched 里失效项被清掉）。
+  void _removeWatchedCache(int line, int episode) {
+    if (!Pref.shortDramaPreload) return;
+    final prefix = '$line:';
+    // 先收集再统一处理：必须从 _prefetched/cachedEpisodes 移除「之后」才删
+    // 文件。因为 removeCache 会同步回调队列，若先删文件，队列 generation
+    // 检查会看到「字节没了但标记还在」的集，误判为被淘汰而重新缓存。
+    final stale = <T4PlayResult>[];
+    for (final entry in _prefetched.entries.toList()) {
+      final k = entry.key;
+      if (!k.startsWith(prefix)) continue;
+      final ep = int.tryParse(k.substring(prefix.length)) ?? -1;
+      if (ep < 0 || ep >= episode) continue;
+      cachedEpisodes.remove(k);
+      _prefetched.remove(k);
+      stale.add(entry.value);
+    }
+    for (final r in stale) {
+      VideoPreloadService.removeCache(r.url, r.headers);
+    }
+  }
+
   /// 已完成字节缓存、但还没播到的集（选集面板标绿用）。
   /// key = lineIndex:episodeIndex，与 _prefetched 同一键；Rx 让选集 UI 实时刷新。
   /// 只在 warm 完整落盘后置位；播到该集时移除（Watching 态不再算「待播缓存」）。
@@ -956,6 +985,9 @@ class DetailController extends GetxController {
     if (_closed) return;
     resolving.value = true;
     playing.value = true;
+    // 已播集的缓存清理推迟到 finally：此处到起播完成之间 result 尚未写回
+    // _prefetched，过早删缓存触发的代际回调会让后台重复解析当前集。
+    int? watchedCleanupEpisode;
     try {
       // merge 线路前置换真（docs/t4/MERGE-LIST-DESIGN.md §三）：episode.url
       // 暂存条目 vodId，先 detail 取首个非空线路第一集（url+线路名 flag）；
@@ -999,6 +1031,10 @@ class DetailController extends GetxController {
       _prefetched.remove(prefetchKey);
       // 正在播的集不再算「已缓存未播」，选集面板去掉它的绿标
       cachedEpisodes.remove(prefetchKey);
+      // 已看过（标记已清除）的集磁盘缓存一并删除，推迟到 finally 执行：
+      // 此刻 result 尚未写回 _prefetched，过早删会触发后台重复解析当前集。
+      // 只删集号 < 当前集的，当前集可能正从 vp 代理读盘，原样保留。
+      watchedCleanupEpisode = episode;
 
       // 嗅探：parse=1 页面地址、或直链解析后仍非 http 的源内标识（如 co_xxx）
       if (result.type == PlayType.sniff ||
@@ -1172,6 +1208,12 @@ class DetailController extends GetxController {
       // 代际守卫同样适用：过期编排不得解除新一代的过渡态。
       if (seq == _playSeq && rxAutoReaderTransition.value) {
         rxAutoReaderTransition.value = false;
+      }
+      // 已看过（标记已清除）的集，磁盘缓存也删除：起播完成后才执行，
+      // 只删集号 < 当前集的，当前集可能正从 vp 代理读盘，原样保留。
+      // 代际守卫：过期编排不得替新编排删缓存。
+      if (seq == _playSeq && watchedCleanupEpisode != null) {
+        _removeWatchedCache(line, watchedCleanupEpisode!);
       }
     }
   }

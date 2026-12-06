@@ -195,6 +195,38 @@ abstract final class VideoPreloadService {
     return freed;
   }
 
+  /// 删除单集缓存字节（播放推进后清理已看过的集，腾出空间给后续集滚动缓存）。
+  /// 只删该集主缓存键的 .bin/.json/.part；释放成功递增代际并通知监听者，
+  /// 让预载队列据此续跑。注意 m3u8 的分片各用独立键，此处只删清单键。
+  static int removeCache(String url, Map<String, String> headers) =>
+      removeKey(cacheKey(url, headers));
+
+  /// 按缓存键删除单集字节。key 必须是 40 位 sha1，非法键不删任何文件。
+  static int removeKey(String key) {
+    if (!_keyRe.hasMatch(key)) return 0;
+    var freed = 0;
+    final bin = _file('$key.bin');
+    if (bin.existsSync()) {
+      freed += bin.lengthSync();
+      try {
+        bin.deleteSync();
+      } catch (_) {}
+    }
+    for (final suffix in const <String>['.json', '.part']) {
+      final f = _file('$key$suffix');
+      if (f.existsSync()) {
+        try {
+          f.deleteSync();
+        } catch (_) {}
+      }
+    }
+    if (freed > 0) {
+      cacheGeneration++;
+      _notifyCacheChanged();
+    }
+    return freed;
+  }
+
   /// 回环代理端口（懒启动，应用进程内常驻）。
   static Future<int> ensurePort() async {
     final port = _server?.port;

@@ -32,6 +32,14 @@ void main() {
     });
   });
 
+  group('单集缓存删除', () {
+    test('非法缓存键不删任何文件、返回 0（防误删缓存目录）', () {
+      expect(VideoPreloadService.removeKey('not-a-sha1'), 0);
+      expect(VideoPreloadService.removeKey(''), 0);
+      expect(VideoPreloadService.removeKey('ABCDEF'), 0);
+    });
+  });
+
   group('时长档位判定', () {
     test('时长上限换算字节预算，1~600 分钟钳制', () {
       expect(VideoPreloadService.maxBytesForMinutes(15),
