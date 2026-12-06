@@ -888,6 +888,15 @@ class DetailController extends GetxController {
         lineIndex.value.toString() == key.split(':').first &&
         fromEpisode >= episodeIndex.value) {
       cachedEpisodes.add(key);
+      // 当前集后台补绿：起播时字节还没落盘，_startPlay 只能按直链把
+      // isFullyCached 判为 false。现在整集已在本地，补上进度条整条绿，
+      // 让「点哪一集就从哪一集缓存」有可见反馈——尤其最后一集没有后续
+      // 集可标绿，不补这一下用户会以为压根没缓存。切集时 _startPlay 会
+      // 按新 URL 重算，不会把绿标残留到下一集。
+      if (fromEpisode == episodeIndex.value) {
+        final p = player;
+        if (p != null) p.isFullyCached.value = true;
+      }
     }
   }
 
