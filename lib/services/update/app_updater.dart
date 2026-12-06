@@ -7,6 +7,7 @@ import 'package:ds_player/services/player/kernel_plugin.dart'
 import 'package:ds_player/services/plugin_center.dart' show PluginCenter;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -111,11 +112,16 @@ abstract final class AppUpdater {
 
   /// 展示更新对话框并执行下载/安装（或 Windows 跳下载页）。
   static Future<void> promptRelease(AppRelease rel) async {
+    final ctx = Get.context;
+    if (ctx == null) return;
     final size = rel.sizeBytes == null
         ? ''
         : '（${(rel.sizeBytes! / 1024 / 1024).toStringAsFixed(1)} MB）';
-    final ok = await Get.dialog<bool>(
-      AlertDialog(
+    // fork GetX 无 Get.dialog，与项目其它确认框一致走 showDialog + Get.back
+    final ok = await showDialog<bool>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
         title: Text('发现新版本 v${rel.version}'),
         content: Text(
           '当前版本 v${Constants.releaseVersion}\n'
@@ -133,7 +139,6 @@ abstract final class AppUpdater {
           ),
         ],
       ),
-      barrierDismissible: false,
     );
     if (ok != true) return;
 
