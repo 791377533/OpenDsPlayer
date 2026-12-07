@@ -190,7 +190,13 @@ class _PersistentOsdState extends State<PersistentOsd> {
                 children: [
                   if (flags[PersistentOsdKey.netSpeed] == true &&
                       NetSpeedMonitor.speed.value.isNotEmpty) ...[
-                    _chip(NetSpeedMonitor.speed.value),
+                    // 有实时速率才染绿；「0 KB/s」仍按普通白字，避免误报
+                    _chip(
+                      NetSpeedMonitor.speed.value,
+                      color: NetSpeedMonitor.speed.value.startsWith('0 ')
+                          ? null
+                          : const Color(0xFF4CAF50),
+                    ),
                     const SizedBox(width: 8),
                   ],
                   if (flags[PersistentOsdKey.clock] == true &&
@@ -231,13 +237,14 @@ class _PersistentOsdState extends State<PersistentOsd> {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
-  Widget _chip(String text) {
+  Widget _chip(String text, {Color? color}) {
     if (text.isEmpty) return const SizedBox.shrink();
+    // 字号来自设置页直接输入；revision 变更已让本 Obx 重建，即改即生效。
     return Text(
       text,
-      style: const TextStyle(
-        color: Color(0xF0FFFFFF),
-        fontSize: 11.5,
+      style: TextStyle(
+        color: color ?? const Color(0xF0FFFFFF),
+        fontSize: Pref.persistentOsdFontSize.toDouble(),
         letterSpacing: 0.2,
         shadows: [
           Shadow(offset: Offset(0, 1), blurRadius: 3, color: Color(0xA6000000)),
