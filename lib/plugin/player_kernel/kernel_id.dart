@@ -17,9 +17,11 @@ enum KernelId {
   ijk;
 
   /// 平台-内核矩阵单一事实源（AUDIT §F2/M9：原 storage_pref/kernel_factory/
-  /// kernel_switcher 三处各自表达）。桌面缺省原为 MPV；2026-10-10 PC 拆包
-  /// 起桌面缺省 = exo 通道（Windows 经 fvp=MDK 缺省内核兜底，MPV 可选）
-  static KernelId platformDefault() => exo;
+  /// kernel_switcher 三处各自表达）。2026-12-07 用户诉求「画质要更清晰」：
+  /// Exo 走 MediaCodec 直渲、无画质增强；MPV 才有 Anime4K 超分。故缺省
+  /// 改 MPV（插件缺失/ABI 不支持时 KernelFactory 仍自动回退 Exo，不会播不了）。
+  /// 历史：桌面缺省原为 MPV；2026-10-10 PC 拆包起降为 exo（Windows=MDK）。
+  static KernelId platformDefault() => mpv;
 
   /// Pref 存储值解析：未知/null 回退 [platformDefault]（防御旧脏数据）
   static KernelId parse(String? raw) => parseOrNull(raw) ?? platformDefault();

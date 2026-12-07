@@ -30,10 +30,11 @@ void main() {
   });
 
   group('KernelId.platformDefault（平台-内核矩阵单一事实源）', () {
-    test('全平台缺省 exo 通道（Windows 经 fvp=MDK，PC 拆包 §4.2）', () {
-      // flutter test 跑在 VM（Windows）→ isDesktop = true，缺省同样 exo
+    test('全平台缺省 MPV（2026-12-07 画质诉求：MPV 才有 Anime4K 超分）', () {
+      // 插件缺失/ABI 不支持时 KernelFactory 仍自动回退 exo（Windows=MDK），
+      // 这里只断言「偏好缺省」，回退是运行时行为、不改 platformDefault。
       expect(PlatformUtils.isDesktop, isTrue);
-      expect(KernelId.platformDefault(), KernelId.exo);
+      expect(KernelId.platformDefault(), KernelId.mpv);
     });
 
     test('展示名口径（平台映射：Windows exo=MDK）', () {

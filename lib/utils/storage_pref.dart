@@ -637,7 +637,9 @@ abstract final class Pref {
     if (index != null) {
       type = SuperResolutionType.values.elementAtOrNull(index);
     }
-    return type ?? SuperResolutionType.disable;
+    // 2026-12-07：缺省内核改 MPV + 画质增强默认开（用户「画面更清晰」诉求）。
+    // 未显式设置过的用户拿到 quality 档；显式关（写 0=disable）仍尊重。
+    return type ?? SuperResolutionType.quality;
   }
 
   static double get bufferSec =>

@@ -17,9 +17,9 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 abstract final class KernelFactory {
   static bool _emulatorToastShown = false;
 
-  /// 按设置创建内核：Android 默认 ExoPlayer（轻量），MPV 需已安装插件；
-  /// 插件缺失/加载失败自动回退 Exo（toast 带具体原因）。桌面缺省 Exo 通道
-  /// （Windows 经 fvp=MDK），MPV 可选（PC 拆包 §4.2）。
+  /// 按设置创建内核：2026-12-07 起缺省 MPV（画质增强/Anime4K 超分所需），
+  /// MPV 需已安装插件；插件缺失/ABI 不支持/加载失败自动回退 Exo（toast 带
+  /// 具体原因）。桌面回退到 Exo 通道（Windows 经 fvp=MDK）（PC 拆包 §4.2）。
   ///
   /// MPV 唯一实现 = 自研 MpvKernel（De-GPL B3，2026-10-19：media_kit MIT
   /// 直写自研；平台层全在 PlayerKernel 基类，行为契约对齐）

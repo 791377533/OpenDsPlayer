@@ -433,6 +433,10 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     // 默认 UA（无源下发时的兜底，与浏览器一致）
     player.setMediaHeader(userAgent: BrowserUa.pc);
     _wireStreams(player);
+    // 画质增强默认开（2026-12-07）：把持久化的超分档位下发到 shader。
+    // 此前设置页开关只写 Pref、内核从不读，导致开关是摆设、超分恒 disable；
+    // 现在 player 一创建就按偏好重挂 shader（disable 档走 clr 清空，零开销）。
+    await setShader(Pref.superResolutionType);
     return player;
   }
 

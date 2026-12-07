@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:ds_player/pages/common/focus/tv_slider.dart';
 import 'package:ds_player/build_config.dart';
 import 'package:ds_player/models/common/super_resolution_type.dart';
@@ -7,6 +9,7 @@ import 'package:ds_player/pages/music/music_library_page.dart';
 import 'package:ds_player/pages/settings/parse_manage_page.dart';
 import 'package:ds_player/pages/settings/sniff_rules_page.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
+import 'package:ds_player/plugin/player_kernel/player_kernel.dart' show PlayerKernel;
 import 'package:ds_player/services/player/kernel_bridge.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
@@ -537,9 +540,23 @@ class _PlayerTabState extends State<PlayerTab> {
             (v) => GStorage.setting.put('enableHA', v),
           ),
           _switchTile(
-            '画质增强（Anime4K 超分）默认开启',
+            '画质增强（Anime4K 超分）',
             Pref.superResolutionType != SuperResolutionType.disable,
-            (v) => GStorage.setting.put('superResolutionType', v ? 1 : 0),
+            (v) {
+              // 开=画质档(VL CNN，最锐利)；关=禁用。上一次手动选过的档位
+              // 由播放页三点面板「超分辨率」单独记在内核实例上，这里显式
+              // 覆盖为画质档，避免开关与文案语义不一致。
+              GStorage.setting.put(
+                  'superResolutionType',
+                  v ? SuperResolutionType.quality.index
+                      : SuperResolutionType.disable.index);
+              // 开关即改即生效：当前活跃 MPV 内核当场重挂 shader，
+              // 不必退出播放页重进（setShader 内部按档下发 change-list）。
+              final cur = PlayerKernel.currentKernel;
+              if (cur != null && cur.capabilities.superResolution) {
+                unawaited(cur.setShader(Pref.superResolutionType));
+              }
+            },
           ),
         ]),
         _group(context, '弹幕', [
