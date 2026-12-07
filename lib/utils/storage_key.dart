@@ -324,7 +324,7 @@ abstract final class SettingBoxKey {
   static const String persistentOsdFlags = 'persistentOsdFlags';
   /// 常驻屏显字号（逻辑像素，用户直接输入；缺省 12）
   static const String persistentOsdFontSize = 'persistentOsdFontSize';
-  /// 常驻屏显六项排序（List<String>，元素为 PersistentOsdKey；空=默认序）
+  /// 常驻屏显六项排序（`List<String>`，元素为 PersistentOsdKey；空=默认序）
   static const String persistentOsdOrder = 'persistentOsdOrder';
   // 双内核
   static const String playerKernel = 'playerKernel';
