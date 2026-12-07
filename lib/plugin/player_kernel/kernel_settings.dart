@@ -4,6 +4,7 @@
 /// Exo 等无该能力的内核自动隐藏对应条目，通用条目保留。
 library;
 
+import 'package:ds_player/common/widgets/side_panel.dart';
 import 'package:ds_player/pages/common/focus/tv_slider.dart';
 import 'package:ds_player/models/common/play_repeat_mode.dart';
 import 'package:ds_player/models/common/super_resolution_type.dart';
@@ -75,16 +76,27 @@ List<Widget> buildPlayerSection(
         style: TextStyle(fontSize: 12),
       ),
       onTap: () {
-        // 先存 navigator 再用：pop 掉面板后旧 context 已失效，不能复用
+        // 先存 navigator 再用：pop 掉面板后旧 context 已失效，不能复用。
+        // 右侧 1/3 面板 + 透明遮罩：调开关时能同时看到画面上的 OSD 效果；
+        // 窄屏（手机）保底 360 逻辑像素，避免 1/3 太窄放不下开关文案。
         final navigator = Navigator.of(context);
-        // ignore: cascade_invocations
-        navigator
-          ..pop()
-          ..push(
-            MaterialPageRoute<void>(
-              builder: (_) => const PersistentOsdPage(),
-            ),
-          );
+        final screenWidth = MediaQuery.of(context).size.width;
+        late final double factor;
+        if (screenWidth >= 700) {
+          factor = 1 / 3;
+        } else if (screenWidth < 360) {
+          factor = 1.0;
+        } else {
+          factor = 360 / screenWidth;
+        }
+        navigator.pop();
+        showSidePanel(
+          context,
+          navigator: navigator,
+          widthFactor: factor,
+          barrierColor: Colors.transparent,
+          builder: (_) => const PersistentOsdPage(),
+        );
       },
     ),
 
