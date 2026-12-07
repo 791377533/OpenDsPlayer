@@ -322,6 +322,8 @@ abstract final class SettingBoxKey {
   static const String rememberSpeed = 'rememberSpeed';
   /// 常驻屏显开关集合（JSON `Map<String,bool>`：控制栏隐藏时仍常驻的 OSD 项）
   static const String persistentOsdFlags = 'persistentOsdFlags';
+  /// 常驻屏显字号（逻辑像素，用户直接输入；缺省 12）
+  static const String persistentOsdFontSize = 'persistentOsdFontSize';
   // 双内核
   static const String playerKernel = 'playerKernel';
   /// 播放失败自动切换内核（Exo 起播失败/超时静默换 MPV + 会话记忆快路径；
