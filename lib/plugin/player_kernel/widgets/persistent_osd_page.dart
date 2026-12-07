@@ -16,10 +16,11 @@ class PersistentOsdPage extends StatefulWidget {
 
 class _PersistentOsdPageState extends State<PersistentOsdPage> {
   late Map<String, bool> _flags;
+  late final TextEditingController _fontSizeController;
 
   static const _items = <(String, String, String)>[
     (PersistentOsdKey.title, '影片名称', '左上角显示片名与集数'),
-    (PersistentOsdKey.netSpeed, '实时网速', '右上角显示当前下载速率'),
+    (PersistentOsdKey.netSpeed, '实时网速', '右上角显示当前下载速率（有网速时绿色）'),
     (PersistentOsdKey.clock, '系统时间', '右上角显示当前时间'),
     (PersistentOsdKey.battery, '电池电量', '右上角显示当前电量'),
     (PersistentOsdKey.progress, '播放进度', '右上角显示当前与总时长'),
@@ -30,6 +31,14 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
   void initState() {
     super.initState();
     _flags = Map<String, bool>.from(Pref.persistentOsdFlags);
+    _fontSizeController =
+        TextEditingController(text: Pref.persistentOsdFontSize.toString());
+  }
+
+  @override
+  void dispose() {
+    _fontSizeController.dispose();
+    super.dispose();
   }
 
   void _commit() {
@@ -73,6 +82,32 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
                 _commit();
               },
             ),
+          ListTile(
+            dense: true,
+            title: const Text('文字大小', style: TextStyle(fontSize: 14)),
+            subtitle: const Text('直接输入字号（8~36），即刻生效',
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
+            trailing: SizedBox(
+              width: 76,
+              child: TextField(
+                controller: _fontSizeController,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  contentPadding:
+                      EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (v) {
+                  final n = int.tryParse(v.trim());
+                  if (n == null || n < 8 || n > 36) return;
+                  Pref.persistentOsdFontSize = n;
+                  PersistentOsdKey.revision.value++;
+                },
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: FilledButton(
