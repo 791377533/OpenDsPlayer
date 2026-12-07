@@ -1,5 +1,7 @@
 /// 常驻屏显（2026-12-07 用户诉求）：控制栏自动隐藏后仍在画面上常驻的
-/// 轻提示——左上角片名/集数、右上角网速/系统时间/电量/进度/倍速。
+/// 轻提示——片名/集数、网速、系统时间、电量、进度、倍速六项，每项可独立
+/// 指定落在左上/左下/右上/右下（偏好存 setting 盒
+/// `persistentOsdPositions`）。
 /// 6 项各自可开关（偏好存 Pref.persistentOsdFlags），跟随控制层显隐之外
 /// 独立挂载（kernel_control_layer 的 Stack 主体之外），故隐藏时仍在。
 library;
@@ -8,6 +10,7 @@ import 'dart:async';
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd_position.dart';
 import 'package:ds_player/services/media/net_speed.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:get/get.dart' show Obx, RxInt, RxString, Worker, ever;
@@ -36,8 +39,8 @@ abstract final class PersistentOsdKey {
   static final RxInt revision = RxInt(0);
 
   /// 生效顺序：过滤未知键/去重，未出现在偏好里的键按默认序补在末尾
-  /// （旧用户首次升级、或偏好被外部改坏时不会丢项）。片名固定左上角，
-  /// 其余项按此顺序在右上角依次排列。
+  /// （旧用户首次升级、或偏好被外部改坏时不会丢项）。同角的项按此顺序
+  /// 自上而下排列；落在哪个角由 OsdPosition.resolve() 决定。
   static List<String> orderedKeys() {
     final saved = Pref.persistentOsdOrder;
     final out = <String>[];
@@ -188,48 +191,69 @@ class _PersistentOsdState extends State<PersistentOsd> {
           !flags.values.any((v) => v)) {
         return const SizedBox.shrink();
       }
-      final rightChips = _rightChips(flags);
+      // 四项各自成组：同一角落内的项按用户排序自上而下排列。
+      final positions = OsdPosition.resolve(OsdPosition.load());
+      final groups = <String, List<Widget>>{
+        for (final p in OsdPosition.cycle) p: <Widget>[],
+      };
+      for (final key in PersistentOsdKey.orderedKeys()) {
+        final chip = _chipFor(key, flags);
+        if (chip == null) continue;
+        groups[positions[key] ?? OsdPosition.topRight]!.add(chip);
+      }
       return IgnorePointer(
         child: Stack(
           children: [
-            if (flags[PersistentOsdKey.title] == true)
-              Positioned(
-                left: 10,
-                top: 4,
-                child: _chip(widget.title()),
-              ),
-            if (rightChips.isNotEmpty)
-              Positioned(
-                right: 10,
-                top: 4,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: rightChips,
+            for (final entry in groups.entries)
+              if (entry.value.isNotEmpty)
+                Positioned(
+                  left:
+                      entry.key == OsdPosition.topLeft ||
+                          entry.key == OsdPosition.bottomLeft
+                      ? 10
+                      : null,
+                  right:
+                      entry.key == OsdPosition.topRight ||
+                          entry.key == OsdPosition.bottomRight
+                      ? 10
+                      : null,
+                  top:
+                      entry.key == OsdPosition.topLeft ||
+                          entry.key == OsdPosition.topRight
+                      ? 4
+                      : null,
+                  bottom:
+                      entry.key == OsdPosition.bottomLeft ||
+                          entry.key == OsdPosition.bottomRight
+                      ? 4
+                      : null,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment:
+                        entry.key == OsdPosition.topLeft ||
+                            entry.key == OsdPosition.bottomLeft
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < entry.value.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 4),
+                        entry.value[i],
+                      ],
+                    ],
+                  ),
                 ),
-              ),
           ],
         ),
       );
     });
   }
 
-  /// 右上角五项：按用户排序逐项生成 chip，未勾选/无数据项跳过；
-  /// 片名固定左上角不参与此序列（位置语义独立于排序）。
-  List<Widget> _rightChips(Map<String, bool> flags) {
-    final chips = <Widget>[];
-    for (final key in PersistentOsdKey.orderedKeys()) {
-      if (key == PersistentOsdKey.title) continue;
-      final chip = _chipFor(key, flags);
-      if (chip == null) continue;
-      if (chips.isNotEmpty) chips.add(const SizedBox(width: 8));
-      chips.add(chip);
-    }
-    return chips;
-  }
-
   Widget? _chipFor(String key, Map<String, bool> flags) {
     if (flags[key] != true) return null;
     switch (key) {
+      case PersistentOsdKey.title:
+        final text = widget.title();
+        return text.isEmpty ? null : _chip(text);
       case PersistentOsdKey.netSpeed:
         final speed = NetSpeedMonitor.speed.value;
         if (speed.isEmpty) return null;
@@ -245,7 +269,8 @@ class _PersistentOsdState extends State<PersistentOsd> {
         if (_Battery.text.value.isEmpty) return null;
         return _chip(_Battery.text.value);
       case PersistentOsdKey.progress:
-        return _chip(_progressText());
+        final text = _progressText();
+        return text.isEmpty ? null : _chip(text);
       case PersistentOsdKey.speed:
         return _chip('${widget.kernel.basePlaybackSpeed}x');
       default:
