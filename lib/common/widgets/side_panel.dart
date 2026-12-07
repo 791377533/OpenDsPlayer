@@ -1,4 +1,3 @@
-import 'package:flutter/widgets.dart' show NavigatorState;
 import 'package:material_ui/material_ui.dart';
 
 /// 右侧滑入面板路由（原三点设置/解码方式/解析器三面板的逐字重复上提，
