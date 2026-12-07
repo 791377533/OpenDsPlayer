@@ -1338,6 +1338,19 @@ class DetailController extends GetxController {
     );
   }
 
+  /// 播放控制层/常驻屏显标题（带总集数）：「剧名 · 第N集/全N集」。
+  /// 总集数取当前播放线路（非查看线路）的集数；线路未就绪时退化为不带总数。
+  String get playerDisplayTitleWithTotal {
+    final line = lineIndex.value;
+    final active = line >= 0 && line < lines.length ? lines[line] : null;
+    return formatPlayerTitle(
+      vod.vodName,
+      episodeIndex.value,
+      lineName: active?.name,
+      totalEpisodes: active?.episodes.length,
+    );
+  }
+
   /// 武装首帧 watchdog：捕获当轮代际号，触发前二次校验（§5.2-5）
   void _armFirstFrameWatch() {
     _firstFrameWatch?.cancel();
@@ -3032,7 +3045,7 @@ class DetailController extends GetxController {
       PipService.pipViewBuilder = () => buildKernelView(
             kernel,
             KernelViewConfig(
-              title: () => playerDisplayTitle,
+              title: () => playerDisplayTitleWithTotal,
               coverUrl: vod.vodPic,
               onPrevEpisode: playPrev,
               onNextEpisode: playNext,
