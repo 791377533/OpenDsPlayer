@@ -246,7 +246,7 @@ class _PersistentOsdState extends State<PersistentOsd> {
         color: color ?? const Color(0xF0FFFFFF),
         fontSize: Pref.persistentOsdFontSize.toDouble(),
         letterSpacing: 0.2,
-        shadows: [
+        shadows: const [
           Shadow(offset: Offset(0, 1), blurRadius: 3, color: Color(0xA6000000)),
         ],
       ),
