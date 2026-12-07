@@ -46,7 +46,7 @@ String formatPlayerTitle(
   final name = _titleNameForLine(rawName, lineName);
   if (index < 0) return name;
   // 常驻屏显/顶栏口径：「剧名 · 第N集/全N集」；总集数未知时维持原样。
-  final total = (totalEpisodes ?? 0) > 0 ? '/全${totalEpisodes}集' : '';
+  final total = (totalEpisodes ?? 0) > 0 ? '/全$totalEpisodes集' : '';
   return '$name · 第${index + 1}集$total';
 }
 
