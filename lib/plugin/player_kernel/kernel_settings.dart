@@ -9,6 +9,7 @@ import 'package:ds_player/models/common/play_repeat_mode.dart';
 import 'package:ds_player/models/common/super_resolution_type.dart';
 import 'package:ds_player/plugin/player_kernel/models/video_fit_type.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd_page.dart';
 import 'package:ds_player/services/player/background_play.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage.dart';
@@ -62,6 +63,27 @@ List<Widget> buildPlayerSection(
           }
         },
       ),
+
+    // 常驻屏显（2026-12-07）：紧随超分辨率之后。控制栏隐藏时仍在画面
+    // 常驻片名/网速/时间/电量/进度/倍速，六项各自开关。
+    ListTile(
+      dense: true,
+      leading: const Icon(Icons.dashboard_customize_outlined, size: 20),
+      title: const Text('常驻屏显', style: TextStyle(fontSize: 14)),
+      subtitle: const Text(
+        '隐藏控制栏后仍常驻片名 / 网速 / 时间 / 电量 / 进度 / 倍速',
+        style: TextStyle(fontSize: 12),
+      ),
+      onTap: () {
+        final navigator = Navigator.of(context);
+        navigator.pop();
+        navigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) => const PersistentOsdPage(),
+          ),
+        );
+      },
+    ),
 
     // 画面比例（capabilities.videoFit，三内核通用：VideoFitType 基类 Rx，
     // 全局记忆；与底栏 _fitMenu 同一 toggleVideoFit 收口）
