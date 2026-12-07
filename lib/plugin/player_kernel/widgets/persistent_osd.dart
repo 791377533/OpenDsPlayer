@@ -33,13 +33,13 @@ abstract final class PersistentOsdKey {
 
   /// 勾选变更版本号：设置页每次落盘 bump，常驻 OSD 的 Obx 监听它即时刷新，
   /// 不必退出播放页（跨页面静态 notifier，两个实例共用一份）。
-  static final RxInt revision = 0.obs;
+  static final RxInt revision = RxInt(0);
 }
 
 /// 系统时钟：1s 自走，只有开启对应项时才起 Timer（关闭零开销）。
 final class _Clock {
   static Timer? _timer;
-  static final RxString text = ''.obs;
+  static final RxString text = RxString('');
   static int _refs = 0;
 
   static void acquire() {
@@ -68,7 +68,7 @@ final class _Clock {
 final class _Battery {
   static final Battery _battery = Battery();
   static Timer? _timer;
-  static final RxString text = ''.obs;
+  static final RxString text = RxString('');
   static int _refs = 0;
 
   static void acquire() {
