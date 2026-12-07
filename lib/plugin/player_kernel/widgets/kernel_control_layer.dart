@@ -13,6 +13,7 @@ import 'package:ds_player/plugin/player_kernel/widgets/kernel_bottom_bar.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_icons.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_info_overlay.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_progress_bar.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_top_bar.dart';
 import 'package:ds_player/services/subtitle/external_sub_controller.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
@@ -699,6 +700,25 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
                     ),
                   ),
                 ),
+              );
+            }),
+          ),
+          // 常驻屏显（2026-12-07）：挂在主体之外——主体随 showControls 淡出，
+          // 本层不受其影响，控制栏隐藏时仍常驻片名/网速/时间/电量/进度/倍速。
+          // 内部 Obx 自检：控制栏可见或有锁定层时让位，避免叠字。
+          Positioned.fill(
+            child: Obx(() {
+              // 单一活层：内嵌实例（uiScope 无 _fs 后缀）仅非全屏绘，
+              // 全屏页实例（_fs）仅全屏绘——两实例共用 kernel.isFullScreen，
+              // 不区分会叠两层字。控制栏可见时让位（顶/底栏已表达）。
+              final isFsScope = widget.uiScope.endsWith('_fs');
+              final fs = widget.kernel.isFullScreen.value;
+              final isActive = isFsScope ? fs : !fs;
+              return PersistentOsd(
+                kernel: widget.kernel,
+                title: widget.title,
+                active: isActive,
+                controlsVisible: widget.kernel.showControls.value,
               );
             }),
           ),
