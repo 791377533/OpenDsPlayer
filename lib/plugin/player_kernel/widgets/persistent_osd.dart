@@ -34,6 +34,21 @@ abstract final class PersistentOsdKey {
   /// 勾选变更版本号：设置页每次落盘 bump，常驻 OSD 的 Obx 监听它即时刷新，
   /// 不必退出播放页（跨页面静态 notifier，两个实例共用一份）。
   static final RxInt revision = RxInt(0);
+
+  /// 生效顺序：过滤未知键/去重，未出现在偏好里的键按默认序补在末尾
+  /// （旧用户首次升级、或偏好被外部改坏时不会丢项）。片名固定左上角，
+  /// 其余项按此顺序在右上角依次排列。
+  static List<String> orderedKeys() {
+    final saved = Pref.persistentOsdOrder;
+    final out = <String>[];
+    for (final k in saved) {
+      if (all.contains(k) && !out.contains(k)) out.add(k);
+    }
+    for (final k in all) {
+      if (!out.contains(k)) out.add(k);
+    }
+    return out;
+  }
 }
 
 /// 系统时钟：1s 自走，只有开启对应项时才起 Timer（关闭零开销）。
@@ -173,6 +188,7 @@ class _PersistentOsdState extends State<PersistentOsd> {
           !flags.values.any((v) => v)) {
         return const SizedBox.shrink();
       }
+      final rightChips = _rightChips(flags);
       return IgnorePointer(
         child: Stack(
           children: [
@@ -182,46 +198,59 @@ class _PersistentOsdState extends State<PersistentOsd> {
                 top: 4,
                 child: _chip(widget.title()),
               ),
-            Positioned(
-              right: 10,
-              top: 4,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (flags[PersistentOsdKey.netSpeed] == true &&
-                      NetSpeedMonitor.speed.value.isNotEmpty) ...[
-                    // 有实时速率才染绿；「0 KB/s」仍按普通白字，避免误报
-                    _chip(
-                      NetSpeedMonitor.speed.value,
-                      color: NetSpeedMonitor.speed.value.startsWith('0 ')
-                          ? null
-                          : const Color(0xFF4CAF50),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  if (flags[PersistentOsdKey.clock] == true &&
-                      _Clock.text.value.isNotEmpty) ...[
-                    _chip(_Clock.text.value),
-                    const SizedBox(width: 8),
-                  ],
-                  if (flags[PersistentOsdKey.battery] == true &&
-                      _Battery.text.value.isNotEmpty) ...[
-                    _chip(_Battery.text.value),
-                    const SizedBox(width: 8),
-                  ],
-                  if (flags[PersistentOsdKey.progress] == true) ...[
-                    _chip(_progressText()),
-                    const SizedBox(width: 8),
-                  ],
-                  if (flags[PersistentOsdKey.speed] == true)
-                    _chip('${widget.kernel.basePlaybackSpeed}x'),
-                ],
+            if (rightChips.isNotEmpty)
+              Positioned(
+                right: 10,
+                top: 4,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: rightChips,
+                ),
               ),
-            ),
           ],
         ),
       );
     });
+  }
+
+  /// 右上角五项：按用户排序逐项生成 chip，未勾选/无数据项跳过；
+  /// 片名固定左上角不参与此序列（位置语义独立于排序）。
+  List<Widget> _rightChips(Map<String, bool> flags) {
+    final chips = <Widget>[];
+    for (final key in PersistentOsdKey.orderedKeys()) {
+      if (key == PersistentOsdKey.title) continue;
+      final chip = _chipFor(key, flags);
+      if (chip == null) continue;
+      if (chips.isNotEmpty) chips.add(const SizedBox(width: 8));
+      chips.add(chip);
+    }
+    return chips;
+  }
+
+  Widget? _chipFor(String key, Map<String, bool> flags) {
+    if (flags[key] != true) return null;
+    switch (key) {
+      case PersistentOsdKey.netSpeed:
+        final speed = NetSpeedMonitor.speed.value;
+        if (speed.isEmpty) return null;
+        // 有实时速率才染绿；「0 KB/s」仍按普通白字，避免误报
+        return _chip(
+          speed,
+          color: speed.startsWith('0 ') ? null : const Color(0xFF4CAF50),
+        );
+      case PersistentOsdKey.clock:
+        if (_Clock.text.value.isEmpty) return null;
+        return _chip(_Clock.text.value);
+      case PersistentOsdKey.battery:
+        if (_Battery.text.value.isEmpty) return null;
+        return _chip(_Battery.text.value);
+      case PersistentOsdKey.progress:
+        return _chip(_progressText());
+      case PersistentOsdKey.speed:
+        return _chip('${widget.kernel.basePlaybackSpeed}x');
+      default:
+        return null;
+    }
   }
 
   String _progressText() {
