@@ -1,11 +1,15 @@
 /// 常驻屏显设置页（三点面板「播放器」节 → 超分辨率 下一条入口）：
 /// 勾选后控制栏自动隐藏时，画面顶部/左右仍常驻显示对应信息。
 /// UI 与 [PersistentOsd] 共用 [PersistentOsdKey]，勾选即时落 Pref。
-/// 六项可长按拖动排序（同 py 源管理），顺序决定右上角 OSD 的排列次序；
+/// 六项可长按拖动排序（同 py 源管理），顺序决定同一角落内的排列次序；
 /// TV 无拖拽概念，降级为每行的「上移 / 下移」按钮。
+/// 每项副标题右侧的红色位置文字可点击，按「左下→左上→右上→右下」循环，
+/// 决定该项贴在画面哪个角（[OsdPosition]，落 setting 盒
+/// `persistentOsdPositions`）。
 library;
 
 import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd_position.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,29 +24,30 @@ class PersistentOsdPage extends StatefulWidget {
 class _PersistentOsdPageState extends State<PersistentOsdPage> {
   late Map<String, bool> _flags;
   late List<String> _order;
+  late Map<String, String> _positions;
   late final TextEditingController _fontSizeController;
 
   static const _items = <(String, String, String)>[
-    (PersistentOsdKey.title, '影片名称', '左上角显示片名与集数'),
-    (PersistentOsdKey.netSpeed, '实时网速', '右上角显示当前下载速率（有网速时绿色）'),
-    (PersistentOsdKey.clock, '系统时间', '右上角显示当前时间'),
-    (PersistentOsdKey.battery, '电池电量', '右上角显示当前电量'),
-    (PersistentOsdKey.progress, '播放进度', '右上角显示当前与总时长'),
-    (PersistentOsdKey.speed, '播放倍速', '右上角显示当前倍速'),
+    (PersistentOsdKey.title, '影片名称', '显示片名与集数'),
+    (PersistentOsdKey.netSpeed, '实时网速', '显示当前下载速率（有网速时绿色）'),
+    (PersistentOsdKey.clock, '系统时间', '显示当前时间'),
+    (PersistentOsdKey.battery, '电池电量', '显示当前电量'),
+    (PersistentOsdKey.progress, '播放进度', '显示当前与总时长'),
+    (PersistentOsdKey.speed, '播放倍速', '显示当前倍速'),
   ];
 
-  static (String, String, String) _meta(String key) => _items.firstWhere(
-        (item) => item.$1 == key,
-        orElse: () => (key, key, ''),
-      );
+  static (String, String, String) _meta(String key) =>
+      _items.firstWhere((item) => item.$1 == key, orElse: () => (key, key, ''));
 
   @override
   void initState() {
     super.initState();
     _flags = Map<String, bool>.from(Pref.persistentOsdFlags);
     _order = PersistentOsdKey.orderedKeys();
-    _fontSizeController =
-        TextEditingController(text: Pref.persistentOsdFontSize.toString());
+    _positions = OsdPosition.resolve(OsdPosition.load());
+    _fontSizeController = TextEditingController(
+      text: Pref.persistentOsdFontSize.toString(),
+    );
   }
 
   @override
@@ -54,14 +59,23 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
   void _commit() {
     Pref.persistentOsdFlags = _flags;
     Pref.persistentOsdOrder = _order;
+    OsdPosition.save(_positions);
     PersistentOsdKey.revision.value++;
+  }
+
+  /// 点击位置红字：左下 → 左上 → 右上 → 右下，写入偏好并立即生效。
+  void _cyclePosition(int index) {
+    if (index < 0 || index >= _order.length) return;
+    final key = _order[index];
+    setState(() {
+      _positions[key] = OsdPosition.next(_positions[key] ?? '');
+    });
+    _commit();
   }
 
   void _setAll(bool on) {
     setState(() {
-      _flags = {
-        for (final key in PersistentOsdKey.all) key: on,
-      };
+      _flags = {for (final key in PersistentOsdKey.all) key: on};
     });
     _commit();
   }
@@ -99,8 +113,8 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Text(
-              '勾选后，控制栏自动隐藏时仍会在画面顶部常驻显示对应信息。'
-              '按住左侧把手拖动可调整显示顺序。',
+              '勾选后，控制栏自动隐藏时仍常驻显示对应信息。点击每项的位置文字'
+              '可在 左下/左上/右上/右下 间切换；按住把手拖动调整顺序。',
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ),
@@ -121,8 +135,10 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
           ListTile(
             dense: true,
             title: const Text('文字大小', style: TextStyle(fontSize: 14)),
-            subtitle: const Text('直接输入字号（8~36），即刻生效',
-                style: TextStyle(fontSize: 12, color: Colors.grey)),
+            subtitle: const Text(
+              '直接输入字号（8~36），即刻生效',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
             trailing: SizedBox(
               width: 76,
               child: TextField(
@@ -131,8 +147,10 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
                 textAlign: TextAlign.center,
                 decoration: const InputDecoration(
                   isDense: true,
-                  contentPadding:
-                      EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+                  contentPadding: EdgeInsets.symmetric(
+                    vertical: 6,
+                    horizontal: 6,
+                  ),
                   border: OutlineInputBorder(),
                 ),
                 onChanged: (v) {
@@ -165,8 +183,33 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
     final tile = SwitchListTile(
       dense: true,
       title: Text(label, style: const TextStyle(fontSize: 14)),
-      subtitle: Text(desc,
-          style: const TextStyle(fontSize: 12, color: Colors.grey)),
+      subtitle: Row(
+        children: [
+          Expanded(
+            child: Text(
+              desc,
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ),
+          TextButton(
+            onPressed: () => _cyclePosition(index),
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.red,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            ),
+            child: Text(
+              OsdPosition.label(
+                _positions[key] ??
+                    OsdPosition.defaults[key] ??
+                    OsdPosition.topRight,
+              ),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
       value: _flags[key] ?? false,
       onChanged: (v) {
         setState(() => _flags[key] = v);
