@@ -336,6 +336,7 @@
 | [docs/changelog/v1.0.2.004.md](changelog/v1.0.2.004.md) | v1.0.2.004 版本档案（m3u8 按分片时长实时标绿 + 清单命中回环代理） | 版本档案 |
 | [docs/changelog/v1.0.2.005.md](changelog/v1.0.2.005.md) | v1.0.2.005 版本档案（默认 MPV + Anime4K 超分，画面更清晰） | 版本档案 |
 | [docs/changelog/v1.0.2.006.md](changelog/v1.0.2.006.md) | v1.0.2.006 版本档案（三点面板新增「常驻屏显」六项开关） | 版本档案 |
+| [docs/changelog/v1.0.2.007.md](changelog/v1.0.2.007.md) | v1.0.2.007 版本档案（常驻屏显右侧 1/3 面板、字号可调、网速染色、剧名带总集数） | 版本档案 |
 | [docs/changelog/v1.0.2.001.md](changelog/v1.0.2.001.md) | v1.0.2.001 版本档案（应用内自动更新 + 末集播完清缓存） | 版本档案 |
 | [docs/changelog/v1.0.2.md](changelog/v1.0.2.md) | v1.0.2 版本档案（流程维护版：无用户可感知变化，发版链路自动化上线，产物与手工出包同参） | 版本档案 |
 | [docs/changelog/v1.0.1.md](changelog/v1.0.1.md) | v1.0.1 版本档案（DsPlayer Open 首版：相比 1.0.0 的新增/变化 + 去授权化 + 覆盖升级） | 版本档案 |
