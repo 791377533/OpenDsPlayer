@@ -968,6 +968,17 @@ abstract final class Pref {
   static bool persistentOsd(String key) =>
       persistentOsdFlags[key] ?? false;
 
+  /// 常驻屏显字号：直接输入，8~36 逻辑像素；越界/异常回落 12。
+  static int get persistentOsdFontSize {
+    final v = _setting.get(SettingBoxKey.persistentOsdFontSize);
+    final n = v is int ? v : int.tryParse(v?.toString() ?? '');
+    if (n == null || n < 8 || n > 36) return 12;
+    return n;
+  }
+
+  static set persistentOsdFontSize(int value) =>
+      _setting.put(SettingBoxKey.persistentOsdFontSize, value.clamp(8, 36));
+
   static bool get enableShowDanmaku =>
       _setting.get(SettingBoxKey.enableShowDanmaku, defaultValue: true);
 
