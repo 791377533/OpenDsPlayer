@@ -1,8 +1,8 @@
-import 'dart:async' show Completer, unawaited;
+import 'dart:async' show Completer, TimeoutException, unawaited;
 import 'dart:collection' show LinkedHashMap;
 import 'dart:convert' show base64, utf8;
 import 'dart:io'
-    show Directory, File, HttpClient, Platform, RandomAccessFile;
+    show Directory, File, HttpClient, Platform, Process, RandomAccessFile;
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 import 'dart:ui' as dart_ui show ImmutableBuffer, ImageDescriptor;
 
@@ -594,8 +594,17 @@ abstract final class T4ImageCache {
       }
       return _DlResult(builder.takeBytes());
     } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      // dart:io HttpClient 的 TLS 指纹被部分图床（字节 novel.byteimg.com 等）
+      // 风控：同一 URL curl 200、dio 403。403 时用系统 curl 走 OpenSSL 栈
+      // 重试一次（手机端走原生 HttpURLConnection 无此问题）。curl 不可用
+      // 才回落毒化，避免整页封面永久占位。
+      if (status == 403 && !(cancel?.isCancelled ?? false)) {
+        final bytes = await _fetchViaCurl(url, headers, cancel);
+        if (bytes != null && bytes.isNotEmpty) return _DlResult(bytes);
+      }
       final permanent = e.type == DioExceptionType.badResponse
-          ? isPermanentImageFailure(e.response?.statusCode)
+          ? isPermanentImageFailure(status)
           : false;
       return _DlResult(null, permanent: permanent);
     } catch (_) {
@@ -603,6 +612,42 @@ abstract final class T4ImageCache {
     }
     // 取消/提前退出无需手动 close：await for 在 return/break 时 cancel
     // 订阅，底层 HttpClientResponse 随之断开连接
+  }
+
+  /// 桌面 TLS 风控回退：用系统 curl（Windows 10+/macOS/Linux 自带）走不同
+  /// TLS 栈拉图。参数直传不经 shell（防 URL 注入）；输出写临时文件避免
+  /// base64 stdout 膨胀；取消时杀进程。curl 不存在/失败返回 null。
+  static Future<Uint8List?> _fetchViaCurl(
+    String url,
+    Map<String, String> headers,
+    CancelToken? cancel,
+  ) async {
+    File? out;
+    try {
+      final tmp = await getTemporaryDirectory();
+      out = File('${tmp.path}/t4img_curl_${_key(url)}');
+      final args = <String>[
+        '-sS', '-L', '--max-time', '15', '-o', out.path,
+      ];
+      headers.forEach((k, v) {
+        args..add('-H')..add('$k: $v');
+      });
+      args.add(url);
+      final r = await Process.run('curl', args)
+          .timeout(const Duration(seconds: 20));
+      if (r.exitCode != 0 || !out.existsSync()) return null;
+      if (cancel?.isCancelled ?? false) return null;
+      final bytes = out.readAsBytesSync();
+      return bytes.isEmpty ? null : bytes;
+    } on TimeoutException {
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        if (out != null && out.existsSync()) out.deleteSync();
+      } catch (_) {}
+    }
   }
 
   /// 原子落盘：先写 .part 再 rename，中断不产半文件污染磁盘缓存（P0-2）

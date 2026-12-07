@@ -342,6 +342,7 @@
 | [docs/changelog/v1.0.2.010.md](changelog/v1.0.2.010.md) | v1.0.2.010 版本档案（桌面 MDK 网速接入 + 离开播放页停止后台预载） | 版本档案 |
 | [docs/changelog/v1.0.2.011.md](changelog/v1.0.2.011.md) | v1.0.2.011 版本档案（修复收藏/历史封面串图：列表稳定 key + 图片复用即时清空） | 版本档案 |
 | [docs/changelog/v1.0.2.012.md](changelog/v1.0.2.012.md) | v1.0.2.012 版本档案（修复部分封面永久占位：坏缓存校验 + 下载取消隔离 + 失败重试） | 版本档案 |
+| [docs/changelog/v1.0.2.013.md](changelog/v1.0.2.013.md) | v1.0.2.013 版本档案（修复桌面端部分封面 403 风控：curl 回退下载） | 版本档案 |
 | [docs/changelog/v1.0.2.001.md](changelog/v1.0.2.001.md) | v1.0.2.001 版本档案（应用内自动更新 + 末集播完清缓存） | 版本档案 |
 | [docs/changelog/v1.0.2.md](changelog/v1.0.2.md) | v1.0.2 版本档案（流程维护版：无用户可感知变化，发版链路自动化上线，产物与手工出包同参） | 版本档案 |
 | [docs/changelog/v1.0.1.md](changelog/v1.0.1.md) | v1.0.1 版本档案（DsPlayer Open 首版：相比 1.0.0 的新增/变化 + 去授权化 + 覆盖升级） | 版本档案 |
