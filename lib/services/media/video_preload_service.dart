@@ -49,6 +49,19 @@ abstract final class VideoPreloadService {
   /// 所有集都处理完了，再也不往后缓存（用户表现的「清除后不恢复」）。
   static int cacheGeneration = 0;
 
+  /// 取消代际：离开播放页时由 DetailController.onClose 调 [cancelActive] 递增。
+  /// warm()/_saveResponse 记录进入时的代际，下载循环中一旦发现变化立刻放弃
+  /// 落盘并关闭连接——避免用户返回/删收藏后仍在后台把整集下完。
+  static int cancelGeneration = 0;
+
+  /// 请求中止全部在飞下载。已在磁盘的字节不动；在飞 part 会因代际校验被丢弃。
+  static void cancelActive() => cancelGeneration++;
+
+  /// 累计下载字节（所有 warm 任务的真实网络流量之和，单调增）。
+  /// 桌面 MDK 内核没有 mpv 的 cache-speed 属性，NetSpeedMonitor 按秒差分
+  /// 本计数得到实时下载速率，供 OSD 网速显示（MPV 仍走 cache-speed）。
+  static int totalDownloadedBytes = 0;
+
   /// 缓存变化（清理/淘汰）后的监听者：详情页据此立即重启预载队列，
   /// 不必等下次起播/切集。注册方在 dispose 时务必注销。
   static final Set<void Function()> _cacheListeners = <void Function()>{};
@@ -532,6 +545,8 @@ abstract final class VideoPreloadService {
     final key = cacheKey(url, headers);
     if (_warming.contains(key)) return false;
     if (isKeyReady(key)) return true;
+    // 记录进入代际：离开播放页后 cancelActive() 递增，下载循环据此中止。
+    final cancelGen = cancelGeneration;
     _warming.add(key);
     final client = HttpClient()..idleTimeout = const Duration(seconds: 60);
     try {
@@ -593,6 +608,7 @@ abstract final class VideoPreloadService {
             headers,
             s.key,
             budget,
+            cancelGen: cancelGen,
             fallbackTotal: avg > 0 ? avg : budget,
           )) {
             allOk = false;
@@ -613,7 +629,12 @@ abstract final class VideoPreloadService {
             done: true, infos: infos, type: type, bytes: used);
         return true;
       }
-      final saved = await _saveResponse(resp: resp, key: key, maxBytes: maxBytes);
+      final saved = await _saveResponse(
+        resp: resp,
+        key: key,
+        maxBytes: maxBytes,
+        cancelGen: cancelGen,
+      );
       if (saved && maxSeconds > 0) {
         // 时长上限对 MP4 也生效：整集已落盘，读 moov/mvhd 拿准确时长。
         // 超档位就把刚下的字节删掉（含元信息），返回 false 让上层别贴绿标；
@@ -643,8 +664,11 @@ abstract final class VideoPreloadService {
     Map<String, String> headers,
     String key,
     int maxBytes, {
+    int cancelGen = 0,
     int fallbackTotal = 0,
   }) async {
+    // 进入前先校验代际：离开播放页后不再发新的分片请求
+    if (cancelGen != cancelGeneration) return false;
     final uri = Uri.tryParse(url);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return false;
@@ -658,6 +682,7 @@ abstract final class VideoPreloadService {
       resp: resp,
       key: key,
       maxBytes: maxBytes,
+      cancelGen: cancelGen,
       fallbackTotal: fallbackTotal,
     );
   }
@@ -667,6 +692,7 @@ abstract final class VideoPreloadService {
     required HttpClientResponse resp,
     required String key,
     required int maxBytes,
+    int cancelGen = 0,
     int fallbackTotal = 0,
   }) async {
     if (resp.statusCode != 200) {
@@ -686,7 +712,15 @@ abstract final class VideoPreloadService {
     _progress[key] = _DownloadProgress(0, declared > 0 ? declared : fallback);
     try {
       await for (final chunk in resp) {
+        // 离开播放页后中止：丢弃半文件，不留绿标，不再下后续字节
+        if (cancelGen != cancelGeneration) {
+          await sink.close();
+          if (part.existsSync()) part.deleteSync();
+          _progress.remove(key);
+          return false;
+        }
         total += chunk.length;
+        totalDownloadedBytes += chunk.length;
         _progress[key] = _DownloadProgress(total, declared > 0 ? declared : fallback);
         if (total > maxBytes) {
           await sink.close();

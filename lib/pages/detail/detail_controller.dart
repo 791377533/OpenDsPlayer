@@ -749,6 +749,9 @@ class DetailController extends GetxController {
     _prefetchDraining = true;
     try {
       while (true) {
+        // 离开播放页（返回/删收藏/删历史）后 _closed=true：立即收手，
+        // 不再解析/下载后续集。onClose 另调 cancelActive 掐断在飞下载。
+        if (_closed) break;
         // 播完终局清理会置位：正在飞的队列也要立刻收手，别把刚清的集补回来
         if (_preloadStoppedAfterFinish) break;
         // 缓存被清/被淘汰后 generation 递增：清掉失效的绿标与重试计数，
@@ -826,7 +829,7 @@ class DetailController extends GetxController {
         // merge 线路：同样先前置换真（缓存命中则零开销）
         if (_mergeMode) {
           final real = await _resolveMergePlayUrl(episode);
-          if (lineIdx != lineIndex.value || real == null) return;
+          if (_closed || lineIdx != lineIndex.value || real == null) return;
           playUrl = real.url;
           playFlag = real.flag;
         }
@@ -839,7 +842,7 @@ class DetailController extends GetxController {
           'play',
           httpFallback: const Duration(seconds: 20),
         );
-        if (lineIdx != lineIndex.value) return;
+        if (_closed || lineIdx != lineIndex.value) return;
         // 嗅探型（parse=1 页面地址 / 非 http 源内标识）后台做不了，不缓存
         if (result.type == PlayType.sniff ||
             (result.type == PlayType.direct &&
@@ -857,7 +860,10 @@ class DetailController extends GetxController {
       // 解析期间用户可能已连播/跳过好几集：落盘前再校验一次，别把流量
       // 花在已经播过的集上，更不能在播过之后把绿标重新贴回去。
       // 当前集也在缓存范围内（点哪集从哪集开始），只允许漏掉已经播过的集
-      if (lineIdx != lineIndex.value || episode < episodeIndex.value) return;
+      if (_closed || lineIdx != lineIndex.value ||
+          episode < episodeIndex.value) {
+        return;
+      }
       // 短剧预载：解析产物落袋后再拉视频字节，失败不影响正常切集。
       // 必须 await：否则队列会一边解析下一集、一边并行下载多集字节，
       // 与当前集播放抢带宽/连接（HLS 尤其明显，表现为正片转圈）。
@@ -897,7 +903,7 @@ class DetailController extends GetxController {
     final effPerEpisode = total;
     final within = await VideoPreloadService.withinBudget(
         result.url, result.headers, effPerEpisode);
-    if (!within) return;
+    if (_closed || !within) return;
     final ok = await VideoPreloadService.warm(
       result.url,
       result.headers,
@@ -905,6 +911,8 @@ class DetailController extends GetxController {
       maxSeconds: limit * 60,
       totalBudgetBytes: total,
     );
+    // 下载期间用户可能已退出页面：不再贴绿标/改内核进度（controller 已废）
+    if (_closed) return;
     // 完整落盘才标记，选集面板据此把「已缓存未播」的集标绿。
     // 落盘期间用户可能已播到/越过该集，复核进度，绝不把绿标贴回已播集。
     if (ok &&
@@ -3253,6 +3261,9 @@ class DetailController extends GetxController {
     // 的 _startPlay 复活播放（见 _closed 注释）
     _closed = true;
     _record();
+    // 离开播放页立即掐断在飞预载：cancelGeneration 递增使 warm/_saveResponse
+    // 的下载循环丢弃半文件、停止拉流（在磁盘的字节保留供下次命中）。
+    VideoPreloadService.cancelActive();
     VideoPreloadService.removeCacheListener(_onPreloadCacheChanged);
     _cacheProgressTimer?.cancel();
     _disarmFirstFrameWatch(); // 宿主销毁：在飞 watchdog 一并取消

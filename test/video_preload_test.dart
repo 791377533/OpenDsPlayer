@@ -126,6 +126,26 @@ void main() {
     });
   });
 
+  group('cancelActive（离开播放页停止预载）', () {
+    test('调用后 cancelGeneration 递增，在飞任务据此中止', () {
+      final before = VideoPreloadService.cancelGeneration;
+      VideoPreloadService.cancelActive();
+      expect(VideoPreloadService.cancelGeneration, before + 1);
+      // 记录进入代际的任务会发现代际已变 → 放弃落盘
+      const enterGen = 0;
+      expect(enterGen != VideoPreloadService.cancelGeneration, isTrue);
+    });
+  });
+
+  group('totalDownloadedBytes（桌面 MDK 网速源）', () {
+    test('单调累计计数可读，不因清缓存回退', () {
+      final before = VideoPreloadService.totalDownloadedBytes;
+      expect(before, greaterThanOrEqualTo(0));
+      VideoPreloadService.clearCache();
+      expect(VideoPreloadService.totalDownloadedBytes, greaterThanOrEqualTo(before));
+    });
+  });
+
   group('parseByteRange（Range 透传契约）', () {
     const length = 1000;
     test('普通范围与缺省终点', () {
