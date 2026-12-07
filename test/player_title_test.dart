@@ -16,6 +16,16 @@ void main() {
       expect(formatPlayerTitle('剧名&nbsp;续集', 0), '剧名 续集 · 第1集');
     });
 
+    test('带总集数时拼「第N集/全N集」', () {
+      expect(formatPlayerTitle('沉默的真相', 3, totalEpisodes: 12),
+          '沉默的真相 · 第4集/全12集');
+      // 总数缺失/非法时退化为原口径，避免「/全0集」
+      expect(formatPlayerTitle('沉默的真相', 3, totalEpisodes: 0),
+          '沉默的真相 · 第4集');
+      expect(formatPlayerTitle('沉默的真相', 3, totalEpisodes: null),
+          '沉默的真相 · 第4集');
+    });
+
     test('未选集只显示剧名', () {
       expect(formatPlayerTitle('沉默的真相', -1), '沉默的真相');
     });
