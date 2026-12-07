@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ds_player/services/media/image_cache.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -78,5 +79,37 @@ void main() {
     // 坏 base64 / 空 payload：解码失败返回 null（调用方毒化）
     expect(decodeDataUri('data:image/png;base64,@@not-base64@@'), isNull);
     expect(decodeDataUri('data:image/png;base64,'), isNull);
+  });
+
+  test('looksLikeImageBytes：常见图片魔数放行 / 文本错误页与空体拒绝', () {
+    // 1x1 PNG
+    final png = decodeDataUri(
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')!;
+    expect(looksLikeImageBytes(png), isTrue, reason: 'PNG 应放行');
+    expect(looksLikeImageBytes(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 16])), isTrue,
+        reason: 'JPEG 应放行');
+    expect(looksLikeImageBytes(Uint8List.fromList([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0])), isTrue,
+        reason: 'GIF 应放行');
+    expect(
+        looksLikeImageBytes(Uint8List.fromList(
+            [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])),
+        isTrue,
+        reason: 'WebP 应放行');
+
+    // 空/过短字节
+    expect(looksLikeImageBytes(Uint8List(0)), isFalse);
+    expect(looksLikeImageBytes(Uint8List(2)), isFalse);
+    // 图床 200 + HTML/JSON 错误页
+    expect(
+        looksLikeImageBytes(Uint8List.fromList('<!DOCTYPE html><html>x'.codeUnits)),
+        isFalse,
+        reason: 'HTML 错误页应拒绝');
+    expect(
+        looksLikeImageBytes(Uint8List.fromList('  {"error":"forbidden"}'.codeUnits)),
+        isFalse,
+        reason: 'JSON 错误页应拒绝');
+    expect(looksLikeImageBytes(Uint8List.fromList('Not Found'.codeUnits)), isFalse);
+    // 未知二进制放行（避免误杀 gzip/新格式）
+    expect(looksLikeImageBytes(Uint8List.fromList([0x1F, 0x8B, 0x08, 0, 0, 0, 0, 0])), isTrue);
   });
 }

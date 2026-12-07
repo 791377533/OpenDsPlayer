@@ -1,3 +1,4 @@
+import 'dart:async' show Timer;
 import 'dart:io' show File;
 
 import 'package:dio/dio.dart' show CancelToken;
@@ -72,6 +73,13 @@ class _T4ImageState extends State<T4Image> {
   /// 本次加载代际：url 变更/dispose 后使在途异步回调失效
   int _gen = 0;
 
+  /// 暂时性失败重试次数（网络抖动/限流：一次失败不再永久占位）
+  int _retryLeft = 2;
+  Timer? _retryTimer;
+
+  /// 重试间隔（ms）：错开图床瞬时限流，避免多卡同刻齐发
+  static const List<int> _retryDelaysMs = [250, 800];
+
   @override
   void initState() {
     super.initState();
@@ -90,6 +98,7 @@ class _T4ImageState extends State<T4Image> {
     // 通知即断流让出槽位（Android 原生 disconnect / 桌面 dio 断流），
     // 半途字节丢弃不落盘，滚回视口从头重下
     _cancel?.cancel();
+    _retryTimer?.cancel();
     _gen++;
     // 解码闸门清理（T8 防死锁纪律双出口之一）：dispose 时若已占槽，
     // FileImage provider 已交引擎但首帧回调不会再触发——此处是唯一出口，
@@ -99,7 +108,7 @@ class _T4ImageState extends State<T4Image> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool retry = false}) async {
     // URL 变更（列表重排后 element 被另一个剧接管）时立刻清掉上一张图：
     // 异步加载期间若继续挂着旧 _file，新图未就绪/下载失败（file==null
     // 直接 return）就会一直用 A 的封面配 B 的剧名——收藏页电脑端串图根因。
@@ -110,6 +119,8 @@ class _T4ImageState extends State<T4Image> {
     // assets:// 内置资产：build 直读，无下载任务
     if (t4AssetKey(widget.rawUrl) != null) return;
     _cancel?.cancel();
+    _retryTimer?.cancel();
+    if (!retry) _retryLeft = 2; // 新一轮加载（url 变更）重置重试预算
     // 上一轮占用的槽先归还（url 变更场景）
     _releaseDecode?.call();
     _releaseDecode = null;
@@ -122,7 +133,22 @@ class _T4ImageState extends State<T4Image> {
       priority: widget.priority,
       cancel: token,
     );
-    if (!mounted || file == null || token.isCancelled || gen != _gen) return;
+    if (!mounted || gen != _gen || token.isCancelled) return;
+    if (file == null) {
+      // 失败重试：403/404 已毒化（缓存层直接 null，无网络开销）不浪费重试；
+      // 其余暂时性失败延迟重试，避免一次抖动就永久占位到用户手动清缓存。
+      if (_retryLeft > 0 && !T4ImageCache.isPermanentlyFailed(url)) {
+        final attempt = 2 - _retryLeft;
+        _retryLeft--;
+        _retryTimer = Timer(
+          Duration(milliseconds: _retryDelaysMs[attempt.clamp(0, 1)]),
+          () {
+            if (mounted && gen == _gen) _load(retry: true);
+          },
+        );
+      }
+      return;
+    }
     // 解码闸门（M1b/T8）：字节就绪后按槽位/帧错峰放行。开关关时立即返回，
     // 行为与改造前一致；同 URL 已有在途解码则不占新槽（多卡同图共享）
     final release = await ImageDecodeGate.acquire(url);

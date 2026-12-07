@@ -32,7 +32,7 @@ abstract final class T4ImageCache {
   /// 内存压力时 trimMemory() 裁剪（P1-5）。
   static final LinkedHashMap<String, Uint8List?> _mem = LinkedHashMap();
   static final Map<String, ImageFetchGroup> _inflight = {};
-  static final Map<String, Future<File?>> _fileInflight = {};
+  static final Map<String, FileFetchGroup> _fileInflight = {};
 
   /// 确定性失败记忆（403/404）：fetchFile 版的「不再重试」，会话级
   static final Set<String> _failedPermanent = {};
@@ -57,6 +57,12 @@ abstract final class T4ImageCache {
 
   /// 已知图片高宽比；未知返回 null（调用方回退占位高度）
   static double? aspectOf(String url) => _aspect[url];
+
+  /// 该 url 是否被判为确定性失败（403/404，本会话不再重试）。
+  /// T4Image 用它跳过无意义重试；传 raw url，内部对齐 fetchFile 的
+  /// 网关转换后再查表。
+  static bool isPermanentlyFailed(String url) =>
+      _failedPermanent.contains(LocalGatewayPort.gatewayUrlOf(url));
 
   // ============ 内存 LRU（map 尾 = 最近使用） ============
 
@@ -230,14 +236,23 @@ abstract final class T4ImageCache {
     if (!url.startsWith('data:')) url = LocalGatewayPort.gatewayUrlOf(url);
     if (url.isEmpty) return null;
     if (_failedPermanent.contains(url)) return null;
-    final inflight = _fileInflight[url];
-    if (inflight != null) return inflight;
-    final fut = _fetchFile(url, headers, priority: priority, cancel: cancel);
-    _fileInflight[url] = fut;
+    // 同 URL 引用计数共享：后来者共享同一下载，但各自持一票 cancel。
+    // 旧实现后来者直接 return 首个 Future 并丢弃自己的 cancel——一旦
+    // 首调用方滚出视口取消，同 URL 的可见卡片也一并拿到 null 永久占位。
+    var group = _fileInflight[url];
+    if (group == null) {
+      group = FileFetchGroup(
+        (token) => _fetchFile(url, headers, priority: priority, cancel: token),
+        onIdle: () {
+          if (identical(_fileInflight[url], group)) _fileInflight.remove(url);
+        },
+      );
+      _fileInflight[url] = group;
+    }
     try {
-      return await fut;
-    } finally {
-      _fileInflight.remove(url);
+      return await group.join(cancel);
+    } catch (_) {
+      return null; // 契约：失败一律 null，不向 UI 抛
     }
   }
 
@@ -269,25 +284,35 @@ abstract final class T4ImageCache {
       }
     }
     // 1) 磁盘缓存：文件即答案，零读取；mtime 刷新 LRU 热度（P1-4）
+    // 坏文件（空体/HTML 错误页被当图缓存）直接删掉重下，避免永久占位
     try {
       final file = File('${(await _cacheDir()).path}/${_key(url)}');
       if (file.existsSync()) {
-        unawaited(file
-            .setLastModified(DateTime.now())
-            .then<void>((_) {}, onError: (_) {}));
-        return file;
+        if (_diskFileLooksValid(file)) {
+          unawaited(file
+              .setLastModified(DateTime.now())
+              .then<void>((_) {}, onError: (_) {}));
+          return file;
+        }
+        // 缓存内容不是有效图片：删除后走下载重取
+        try {
+          file.deleteSync();
+        } catch (_) {}
       }
     } catch (_) {}
     // 2) 下载（并发限流 + 分段可取消）
     final r = await _download(url, headers,
         priority: priority, cancel: cancel);
     final bytes = r.bytes;
-    if (bytes == null || bytes.isEmpty) {
+    // 200 + 非图片字节（网关错误页/空体）按失败处理，绝不落盘污染缓存
+    if (bytes == null ||
+        bytes.isEmpty ||
+        !looksLikeImageBytes(bytes)) {
       if (r.permanent) {
         _failedPermanent.add(url);
         _memPut(url, null); // 与 bytes 版 fetch 的失败记忆保持一致
       }
-      return null; // 暂时性失败不记忆：滚回视口 T4Image 重建自然重发
+      return null; // 暂时性失败不记忆：T4Image 侧延迟重试自然重发
     }
     unawaited(_computeAspect(url, bytes));
     final file = File('${(await _cacheDir()).path}/${_key(url)}');
@@ -305,19 +330,24 @@ abstract final class T4ImageCache {
     // 单/连播的看图器载荷就是本地路径，漫画 bytes 通道此前未转换必失败
     url = LocalGatewayPort.gatewayUrlOf(url);
     if (url.isEmpty) return null;
-    // 1) 磁盘缓存
+    // 1) 磁盘缓存（头部校验，坏文件删掉重下）
     try {
       final file = File('${(await _cacheDir()).path}/${_key(url)}');
       if (file.existsSync()) {
-        final bytes = await file.readAsBytes();
-        _memPut(url, bytes);
-        return bytes;
+        if (_diskFileLooksValid(file)) {
+          final bytes = await file.readAsBytes();
+          _memPut(url, bytes);
+          return bytes;
+        }
+        try {
+          file.deleteSync();
+        } catch (_) {}
       }
     } catch (_) {}
     // 2) 下载
     final r = await _download(url, headers,
         priority: priority, cancel: cancel);
-    if (r.bytes == null) {
+    if (r.bytes == null || r.bytes!.isEmpty || !looksLikeImageBytes(r.bytes!)) {
       if (r.permanent) {
         _memPut(url, null); // 403/404 毒化（本会话不再重试）
       }
@@ -585,6 +615,29 @@ abstract final class T4ImageCache {
     } catch (_) {}
   }
 
+  /// 磁盘命中校验：文件必须是非空、且头部是常见图片魔数才认缓存。
+  /// 部分图床/网关会回 200 + HTML 错误页或空体，旧逻辑只看 existsSync
+  /// 就把坏文件当正常缓存，导致对应卡片永久显示占位图且不再重下
+  /// （清缓存才恢复）。这里按文件头快速嗅探，坏文件直接删除走重下。
+  /// 只认 Flutter 可解码的常见格式；未知格式不误杀（放行交给引擎）。
+  static bool _diskFileLooksValid(File file) {
+    try {
+      final st = file.statSync();
+      if (st.size < 8) return false;
+      final raf = file.openSync();
+      try {
+        final head = Uint8List(16);
+        final n = raf.readIntoSync(head);
+        if (n < 8) return false;
+        return looksLikeImageBytes(Uint8List.sublistView(head, 0, n));
+      } finally {
+        raf.closeSync();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ============ 磁盘缓存治理（P1-4，对标 DiskLruCache） ============
 
   /// 磁盘缓存上限（设置项，MB）：TTL 30 天 + 容量 LRU 淘汰
@@ -757,6 +810,66 @@ class ImageFetchGroup {
   }
 }
 
+/// 文件路径版同 URL 共享下载组（引用计数取消）：与 [ImageFetchGroup] 同构，
+/// 仅载荷换成 File。每个调用方各持一票，全部放弃才真取消底层下载——
+/// 修掉旧 `fetchFile` 直接 return 首个 Future 丢弃后来者 cancel 的串扰：
+/// 首调用方离屏取消不再连带杀掉同 URL 可见卡片的下载。公开供单测。
+class FileFetchGroup {
+  FileFetchGroup(this.start, {required this.onIdle}) {
+    future = start(token);
+    unawaited(future.then<void>(
+      (_) => _done = true,
+      onError: (_) => _done = true,
+    ));
+  }
+
+  final Future<File?> Function(CancelToken token) start;
+  final void Function() onIdle;
+
+  final CancelToken token = CancelToken();
+  late final Future<File?> future;
+  bool _done = false;
+  int _refs = 0;
+
+  Future<File?> join(CancelToken? cancel) {
+    _refs++;
+    final mine = Completer<File?>();
+    var left = false;
+    void leave() {
+      if (left) return;
+      left = true;
+      _refs--;
+      if (_refs <= 0) {
+        onIdle();
+        if (!_done && !token.isCancelled) token.cancel();
+      }
+    }
+
+    void finish(File? value) {
+      if (mine.isCompleted) return;
+      mine.complete(value);
+      leave();
+    }
+
+    future.then(
+      finish,
+      onError: (Object e, StackTrace st) {
+        if (mine.isCompleted) return;
+        mine.completeError(e, st);
+        leave();
+      },
+    );
+    if (cancel != null) {
+      if (cancel.isCancelled) {
+        finish(null);
+      } else {
+        unawaited(cancel.whenCancel.then((_) => finish(null)));
+      }
+    }
+    return mine.future;
+  }
+}
+
 /// 下载结果：bytes 非空 = 成功；失败时 [permanent] = 确定性失败（403/404，
 /// 可毒化失败记忆），[cancelled] = 被取消（离屏让位）；其余为暂时性失败
 /// （429/5xx/超时/断网），不毒化、滚回视口重试。
@@ -792,6 +905,55 @@ Uint8List? decodeDataUri(String url) {
   } catch (_) {
     return null;
   }
+}
+
+/// 图片字节有效性嗅探（公开供单测）：拦截「HTTP 200 但内容是 HTML/JSON
+/// 错误页或空体」被当作图片落盘的坏缓存。磁盘命中只判 existsSync 会让
+/// 这类坏文件永久占位（清缓存才恢复）——这是收藏页/首页部分封面出不来的
+/// 根因之一。
+///
+/// 策略偏保守避免误杀：空字节一律无效；已知文本错误页（HTML/XML/JSON/
+/// 明文提示）判无效；其余（含未知图片格式、gzip 体）放行交给引擎解码。
+bool looksLikeImageBytes(Uint8List b) {
+  if (b.isEmpty || b.length < 4) return false;
+  // 已知图片魔数：JPEG / PNG / GIF / BMP / WebP / HEIC-AVIF(ftyp) / ICO
+  if (b[0] == 0xFF && b[1] == 0xD8) return true;
+  if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) {
+    return true;
+  }
+  if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) return true;
+  if (b[0] == 0x42 && b[1] == 0x4D) return true;
+  if (b.length >= 12 &&
+      b[0] == 0x52 &&
+      b[1] == 0x49 &&
+      b[2] == 0x46 &&
+      b[3] == 0x46 &&
+      b[8] == 0x57 &&
+      b[9] == 0x45 &&
+      b[10] == 0x42 &&
+      b[11] == 0x50) {
+    return true;
+  }
+  if (b[4] == 0x66 && b[5] == 0x74 && b[6] == 0x79 && b[7] == 0x70) {
+    return true;
+  }
+  if (b[0] == 0x00 && b[1] == 0x00 && b[2] == 0x01 && b[3] == 0x00) {
+    return true;
+  }
+  // 文本错误页嗅探：前端空白 + 常见标记。图床 200 返回的提示页多为此形态
+  final head = String.fromCharCodes(b.take(128)).trimLeft().toLowerCase();
+  if (head.startsWith('<!doctype') ||
+      head.startsWith('<html') ||
+      head.startsWith('<?xml') ||
+      head.startsWith('<svg') ||
+      head.startsWith('{') ||
+      head.startsWith('[') ||
+      head.startsWith('error') ||
+      head.startsWith('not found')) {
+    return false;
+  }
+  // 未知二进制（含 gzip/新格式）放行——宁可交给引擎，也不误杀正常图
+  return true;
 }
 
 /// SVG 字节嗅探：头部 512 字节内含 `<svg` 或 `DOCTYPE svg`（xml 声明/
