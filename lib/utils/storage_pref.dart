@@ -979,6 +979,16 @@ abstract final class Pref {
   static set persistentOsdFontSize(int value) =>
       _setting.put(SettingBoxKey.persistentOsdFontSize, value.clamp(8, 36));
 
+  /// 常驻屏显排序：存 key 字符串列表；读取时容错去重、剔除未知键。
+  static List<String> get persistentOsdOrder {
+    final raw = _setting.get(SettingBoxKey.persistentOsdOrder);
+    if (raw is! List) return const <String>[];
+    return raw.map((e) => e.toString()).toList();
+  }
+
+  static set persistentOsdOrder(List<String> order) =>
+      _setting.put(SettingBoxKey.persistentOsdOrder, order);
+
   static bool get enableShowDanmaku =>
       _setting.get(SettingBoxKey.enableShowDanmaku, defaultValue: true);
 
