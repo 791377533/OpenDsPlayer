@@ -76,12 +76,13 @@ List<Widget> buildPlayerSection(
       ),
       onTap: () {
         final navigator = Navigator.of(context);
-        navigator.pop();
-        navigator.push(
-          MaterialPageRoute<void>(
-            builder: (_) => const PersistentOsdPage(),
-          ),
-        );
+        navigator
+          ..pop()
+          ..push(
+            MaterialPageRoute<void>(
+              builder: (_) => const PersistentOsdPage(),
+            ),
+          );
       },
     ),
 
