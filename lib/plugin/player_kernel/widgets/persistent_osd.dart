@@ -78,7 +78,9 @@ final class _Battery {
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _poll());
   }
 
-  static void _poll() async {
+  static void _poll() => _read();
+
+  static Future<void> _read() async {
     try {
       final level = await _battery.batteryLevel;
       if (_refs > 0) text.value = '$level%';
