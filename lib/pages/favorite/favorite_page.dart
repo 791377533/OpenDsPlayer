@@ -528,6 +528,9 @@ class _FavoritePageState extends State<FavoritePage>
             );
           }
 
+          // 卡片按剧集身份复用（entryKey=siteKey:vodId）：追更检测完成后
+          // 列表按 hasUpdate 重排，无 key 时 element 按位置复用，T4Image
+          // 的异步加载状态会挂到另一部剧上 → 剧名与封面错位（电脑端串图）
           return isGrid
               ? GridView.builder(
                   padding: const EdgeInsets.all(8),
@@ -537,15 +540,19 @@ class _FavoritePageState extends State<FavoritePage>
                     padding: const EdgeInsets.all(8),
                   ),
                   itemCount: entries.length,
-                  itemBuilder: (context, i) =>
-                      entryCard(entries[i].value, entries[i].key),
+                  itemBuilder: (context, i) => KeyedSubtree(
+                    key: ValueKey(entries[i].key),
+                    child: entryCard(entries[i].value, entries[i].key),
+                  ),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.all(8),
                   itemCount: entries.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) =>
-                      entryCard(entries[i].value, entries[i].key),
+                  itemBuilder: (context, i) => KeyedSubtree(
+                    key: ValueKey(entries[i].key),
+                    child: entryCard(entries[i].value, entries[i].key),
+                  ),
                 );
         }),
       ),

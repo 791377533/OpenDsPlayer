@@ -221,6 +221,9 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
             return card;
           }
 
+          // 卡片按剧集身份复用（entryKey=siteKey:vodId）：记录更新/删除后
+          // 列表重排，无 key 时 element 按位置复用，T4Image 异步加载状态
+          // 挂到别的剧上会导致封面与剧名错位（电脑端串图）
           Widget list = isGrid
               ? GridView.builder(
                   padding: const EdgeInsets.all(8),
@@ -230,15 +233,19 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
                     padding: const EdgeInsets.all(8),
                   ),
                   itemCount: entries.length,
-                  itemBuilder: (context, i) =>
-                      entryCard(entries[i].value, entries[i].key),
+                  itemBuilder: (context, i) => KeyedSubtree(
+                    key: ValueKey(entries[i].key),
+                    child: entryCard(entries[i].value, entries[i].key),
+                  ),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.all(8),
                   itemCount: entries.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) =>
-                      entryCard(entries[i].value, entries[i].key),
+                  itemBuilder: (context, i) => KeyedSubtree(
+                    key: ValueKey(entries[i].key),
+                    child: entryCard(entries[i].value, entries[i].key),
+                  ),
                 );
           return list;
         }),

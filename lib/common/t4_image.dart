@@ -100,6 +100,13 @@ class _T4ImageState extends State<T4Image> {
   }
 
   Future<void> _load() async {
+    // URL 变更（列表重排后 element 被另一个剧接管）时立刻清掉上一张图：
+    // 异步加载期间若继续挂着旧 _file，新图未就绪/下载失败（file==null
+    // 直接 return）就会一直用 A 的封面配 B 的剧名——收藏页电脑端串图根因。
+    // 清空后失败态显示占位，绝不残留别的条目封面。
+    if (_file != null && mounted) {
+      setState(() => _file = null);
+    }
     // assets:// 内置资产：build 直读，无下载任务
     if (t4AssetKey(widget.rawUrl) != null) return;
     _cancel?.cancel();
