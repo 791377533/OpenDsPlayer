@@ -1,0 +1,246 @@
+/// 常驻屏显（2026-12-07 用户诉求）：控制栏自动隐藏后仍在画面上常驻的
+/// 轻提示——左上角片名/集数、右上角网速/系统时间/电量/进度/倍速。
+/// 6 项各自可开关（偏好存 Pref.persistentOsdFlags），跟随控制层显隐之外
+/// 独立挂载（kernel_control_layer 的 Stack 主体之外），故隐藏时仍在。
+library;
+
+import 'dart:async';
+
+import 'package:battery_plus/battery_plus.dart';
+import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
+import 'package:ds_player/services/media/net_speed.dart';
+import 'package:ds_player/utils/storage_pref.dart';
+import 'package:get/get.dart' show Obx, RxInt, RxString, Worker, ever;
+import 'package:material_ui/material_ui.dart';
+
+/// 六项开关的稳定键（与设置页共享，勿随意改——改键会丢用户勾选）。
+abstract final class PersistentOsdKey {
+  static const title = 'title';
+  static const netSpeed = 'netSpeed';
+  static const clock = 'clock';
+  static const battery = 'battery';
+  static const progress = 'progress';
+  static const speed = 'speed';
+
+  static const List<String> all = [
+    title,
+    netSpeed,
+    clock,
+    battery,
+    progress,
+    speed,
+  ];
+
+  /// 勾选变更版本号：设置页每次落盘 bump，常驻 OSD 的 Obx 监听它即时刷新，
+  /// 不必退出播放页（跨页面静态 notifier，两个实例共用一份）。
+  static final RxInt revision = 0.obs;
+}
+
+/// 系统时钟：1s 自走，只有开启对应项时才起 Timer（关闭零开销）。
+final class _Clock {
+  static Timer? _timer;
+  static final RxString text = ''.obs;
+  static int _refs = 0;
+
+  static void acquire() {
+    _refs++;
+    if (_timer != null) return;
+    _tick();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  static void release() {
+    if (_refs > 0) _refs--;
+    if (_refs == 0) {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  static void _tick() {
+    final now = DateTime.now();
+    text.value =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+  }
+}
+
+/// 电量：30s 轮询（与阅读器页脚同款）；无电量硬件的桌面读取失败静默留空。
+final class _Battery {
+  static final Battery _battery = Battery();
+  static Timer? _timer;
+  static final RxString text = ''.obs;
+  static int _refs = 0;
+
+  static void acquire() {
+    _refs++;
+    if (_timer != null) return;
+    _poll();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _poll());
+  }
+
+  static void _poll() async {
+    try {
+      final level = await _battery.batteryLevel;
+      if (_refs > 0) text.value = '$level%';
+    } catch (_) {
+      // 桌面无电池：留空，不显示
+    }
+  }
+
+  static void release() {
+    if (_refs > 0) _refs--;
+    if (_refs == 0) {
+      _timer?.cancel();
+      _timer = null;
+      text.value = '';
+    }
+  }
+}
+
+/// 常驻屏显层。IgnorePointer 保证不挡手势；仅在控制层隐藏时显示
+/// （由 [KernelControlLayer] 传入 controlsVisible 判定——控制栏可见时
+/// 顶/底栏已表达同样信息，避免叠字）。[active] = 本实例是否为当前
+/// 该显示的那一层（内嵌 vs 全屏页共用 kernel，必须二选一）。
+class PersistentOsd extends StatefulWidget {
+  const PersistentOsd({
+    super.key,
+    required this.kernel,
+    required this.title,
+    required this.active,
+    required this.controlsVisible,
+  });
+
+  final PlayerKernel kernel;
+  final String Function() title;
+
+  /// 本实例是否为当前生效层（内嵌/全屏页二选一）
+  final bool active;
+
+  /// 控制栏是否可见（可见时本层让位，避免与顶栏/信息浮层重复）
+  final bool controlsVisible;
+
+  @override
+  State<PersistentOsd> createState() => _PersistentOsdState();
+}
+
+class _PersistentOsdState extends State<PersistentOsd> {
+  bool _clockHeld = false;
+  bool _batteryHeld = false;
+  Worker? _revWorker;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncResources(Pref.persistentOsdFlags);
+    // 设置页勾选变更走 worker 同步定时器（不在 build 内改 Rx，防重建循环）
+    _revWorker = ever(PersistentOsdKey.revision, (_) {
+      _syncResources(Pref.persistentOsdFlags);
+    });
+  }
+
+  /// 时钟/电量定时器按当前勾选获取/释放，仅持有者计数归零才真正停表。
+  void _syncResources(Map<String, bool> flags) {
+    final clockOn = flags[PersistentOsdKey.clock] ?? false;
+    final batteryOn = flags[PersistentOsdKey.battery] ?? false;
+    if (clockOn != _clockHeld) {
+      clockOn ? _Clock.acquire() : _Clock.release();
+      _clockHeld = clockOn;
+    }
+    if (batteryOn != _batteryHeld) {
+      batteryOn ? _Battery.acquire() : _Battery.release();
+      _batteryHeld = batteryOn;
+    }
+  }
+
+  @override
+  void dispose() {
+    _revWorker?.dispose();
+    if (_clockHeld) _Clock.release();
+    if (_batteryHeld) _Battery.release();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      // revision 变更触发重建；flags 本身只读不写。
+      PersistentOsdKey.revision.value;
+      final flags = Pref.persistentOsdFlags;
+      if (!widget.active ||
+          widget.controlsVisible ||
+          !flags.values.any((v) => v)) {
+        return const SizedBox.shrink();
+      }
+      return IgnorePointer(
+        child: Stack(
+          children: [
+            if (flags[PersistentOsdKey.title] == true)
+              Positioned(
+                left: 10,
+                top: 4,
+                child: _chip(widget.title()),
+              ),
+            Positioned(
+              right: 10,
+              top: 4,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (flags[PersistentOsdKey.netSpeed] == true &&
+                      NetSpeedMonitor.speed.value.isNotEmpty) ...[
+                    _chip(NetSpeedMonitor.speed.value),
+                    const SizedBox(width: 8),
+                  ],
+                  if (flags[PersistentOsdKey.clock] == true &&
+                      _Clock.text.value.isNotEmpty) ...[
+                    _chip(_Clock.text.value),
+                    const SizedBox(width: 8),
+                  ],
+                  if (flags[PersistentOsdKey.battery] == true &&
+                      _Battery.text.value.isNotEmpty) ...[
+                    _chip(_Battery.text.value),
+                    const SizedBox(width: 8),
+                  ],
+                  if (flags[PersistentOsdKey.progress] == true) ...[
+                    _chip(_progressText()),
+                    const SizedBox(width: 8),
+                  ],
+                  if (flags[PersistentOsdKey.speed] == true)
+                    _chip('${widget.kernel.basePlaybackSpeed}x'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  String _progressText() {
+    final pos = widget.kernel.position.value;
+    final dur = widget.kernel.duration.value;
+    if (dur <= 0) return '';
+    return '${_fmt(pos)} / ${_fmt(dur)}';
+  }
+
+  String _fmt(int seconds) {
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  Widget _chip(String text) {
+    if (text.isEmpty) return const SizedBox.shrink();
+    return Text(
+      text,
+      style: const TextStyle(
+        color: Color(0xF0FFFFFF),
+        fontSize: 11.5,
+        letterSpacing: 0.2,
+        shadows: [
+          Shadow(offset: Offset(0, 1), blurRadius: 3, color: Color(0xA6000000)),
+        ],
+      ),
+    );
+  }
+}
