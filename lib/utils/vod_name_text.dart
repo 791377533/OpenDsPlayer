@@ -31,15 +31,23 @@ String stripNameHtml(String s) => _decodeEntities(s.replaceAll(_tagRe, ''));
 
 /// 播放器控制层标题：「剧名 · 第N集」，N 为选集序号（从 1 起，与源侧
 /// 集名写法无关）。index < 0 时只出剧名（未选集/详情页未就绪）。
+/// 传 [totalEpisodes] 且 > 0 时补成「剧名 · 第N集/全N集」（常驻屏显口径）。
 ///
 /// 多季资源（如「西游问道第九季」详情里挂「第十一季 超清」线路）必须按
 /// **当前播放线路**的季名改写标题前缀，否则顶栏会显示第九季、实际播的却是
 /// 第十一季。[lineName] 只取其中的「第N季」片段，画质后缀（超清/蓝光等）不进
 /// 标题；线路不含季信息时保留源剧名。
-String formatPlayerTitle(String rawName, int index, {String? lineName}) {
+String formatPlayerTitle(
+  String rawName,
+  int index, {
+  String? lineName,
+  int? totalEpisodes,
+}) {
   final name = _titleNameForLine(rawName, lineName);
   if (index < 0) return name;
-  return '$name · 第${index + 1}集';
+  // 常驻屏显/顶栏口径：「剧名 · 第N集/全N集」；总集数未知时维持原样。
+  final total = (totalEpisodes ?? 0) > 0 ? '/全${totalEpisodes}集' : '';
+  return '$name · 第${index + 1}集$total';
 }
 
 /// 线路名里的季标记（中文/阿拉伯数字均可，允许省略「第」）。
