@@ -1,8 +1,10 @@
+import 'package:flutter/widgets.dart' show NavigatorState;
 import 'package:material_ui/material_ui.dart';
 
-/// 右侧滑入半宽面板路由（原三点设置/解码方式/解析器三面板的逐字重复上提，
+/// 右侧滑入面板路由（原三点设置/解码方式/解析器三面板的逐字重复上提，
 /// docs/infra/CODE-REFACTOR-PLAN.md P1-6）：半透明遮罩可点退 + 250/200ms
-/// easeOutCubic 右滑入 + 右侧 50% 宽 surface 卡。
+/// easeOutCubic 右滑入 + 右侧 surface 卡（默认 50% 宽，[widthFactor] 可改；
+/// [barrierColor] 传透明时底下的播放器画面/OSD 仍可见）。
 /// [builder] 收到路由级 context（root navigator 之下，主题查找与原实现一致）。
 ///
 /// [compact]=true 时面板高度随内容收缩并垂直居中（三条选项的解码方式/
@@ -13,11 +15,15 @@ Future<void> showSidePanel(
   required Widget Function(BuildContext routeContext) builder,
   bool compact = false,
   double widthFactor = 0.5,
+  NavigatorState? navigator,
+  Color? barrierColor,
 }) {
-  return Navigator.of(context).push(
+  // [navigator] 供「先 pop 旧面板再 push」的场景传入：pop 后旧 context 已
+  // deactivate，再 Navigator.of 会拿错栈；调用方先存好 NavigatorState 更稳。
+  return (navigator ?? Navigator.of(context)).push(
     PageRouteBuilder<void>(
       opaque: false,
-      barrierColor: Colors.black54,
+      barrierColor: barrierColor ?? Colors.black54,
       barrierDismissible: true,
       transitionDuration: const Duration(milliseconds: 250),
       reverseTransitionDuration: const Duration(milliseconds: 200),
