@@ -948,6 +948,26 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.subtitleAutoLoadProtocol, defaultValue: true);
 
   // ===== 弹幕 =====
+  /// 常驻屏显（控制栏隐藏时仍常驻的 OSD 项）。6 个开关存一张 JSON Map，
+  /// 默认全关——新增项默认 false，不影响存量用户画面。
+  static Map<String, bool> get persistentOsdFlags {
+    final raw = _setting.get(SettingBoxKey.persistentOsdFlags) as String?;
+    if (raw == null || raw.isEmpty) return const <String, bool>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const <String, bool>{};
+      return decoded.map((k, v) => MapEntry(k.toString(), v == true));
+    } catch (_) {
+      return const <String, bool>{};
+    }
+  }
+
+  static set persistentOsdFlags(Map<String, bool> flags) =>
+      _setting.put(SettingBoxKey.persistentOsdFlags, jsonEncode(flags));
+
+  static bool persistentOsd(String key) =>
+      persistentOsdFlags[key] ?? false;
+
   static bool get enableShowDanmaku =>
       _setting.get(SettingBoxKey.enableShowDanmaku, defaultValue: true);
 
