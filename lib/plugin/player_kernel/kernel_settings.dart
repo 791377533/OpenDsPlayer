@@ -75,7 +75,9 @@ List<Widget> buildPlayerSection(
         style: TextStyle(fontSize: 12),
       ),
       onTap: () {
+        // 先存 navigator 再用：pop 掉面板后旧 context 已失效，不能复用
         final navigator = Navigator.of(context);
+        // ignore: cascade_invocations
         navigator
           ..pop()
           ..push(
