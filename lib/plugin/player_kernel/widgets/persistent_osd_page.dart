@@ -1,9 +1,12 @@
 /// 常驻屏显设置页（三点面板「播放器」节 → 超分辨率 下一条入口）：
 /// 勾选后控制栏自动隐藏时，画面顶部/左右仍常驻显示对应信息。
 /// UI 与 [PersistentOsd] 共用 [PersistentOsdKey]，勾选即时落 Pref。
+/// 六项可长按拖动排序（同 py 源管理），顺序决定右上角 OSD 的排列次序；
+/// TV 无拖拽概念，降级为每行的「上移 / 下移」按钮。
 library;
 
 import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd.dart';
+import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,6 +19,7 @@ class PersistentOsdPage extends StatefulWidget {
 
 class _PersistentOsdPageState extends State<PersistentOsdPage> {
   late Map<String, bool> _flags;
+  late List<String> _order;
   late final TextEditingController _fontSizeController;
 
   static const _items = <(String, String, String)>[
@@ -27,10 +31,16 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
     (PersistentOsdKey.speed, '播放倍速', '右上角显示当前倍速'),
   ];
 
+  static (String, String, String) _meta(String key) => _items.firstWhere(
+        (item) => item.$1 == key,
+        orElse: () => (key, key, ''),
+      );
+
   @override
   void initState() {
     super.initState();
     _flags = Map<String, bool>.from(Pref.persistentOsdFlags);
+    _order = PersistentOsdKey.orderedKeys();
     _fontSizeController =
         TextEditingController(text: Pref.persistentOsdFontSize.toString());
   }
@@ -43,6 +53,7 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
 
   void _commit() {
     Pref.persistentOsdFlags = _flags;
+    Pref.persistentOsdOrder = _order;
     PersistentOsdKey.revision.value++;
   }
 
@@ -55,33 +66,58 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
     _commit();
   }
 
+  /// onReorderItem 的 newIndex 已扣除被拖项，直接按「移除后」位置插入。
+  void _reorder(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= _order.length) return;
+    setState(() {
+      final key = _order.removeAt(oldIndex);
+      _order.insert(newIndex.clamp(0, _order.length).toInt(), key);
+    });
+    _commit();
+  }
+
+  /// TV 遥控：独立 Scrollable 的 ReorderableListView 会被方向遍历过滤，
+  /// 排序改走「上移 / 下移」按钮。
+  void _move(int index, bool up) {
+    final target = up ? index - 1 : index + 1;
+    if (target < 0 || target >= _order.length) return;
+    setState(() {
+      final key = _order.removeAt(index);
+      _order.insert(target, key);
+    });
+    _commit();
+  }
+
   @override
   Widget build(BuildContext context) {
     final allOn = PersistentOsdKey.all.every((k) => _flags[k] == true);
+    final isTv = PlatformUtils.isTv;
     return Scaffold(
       appBar: AppBar(title: const Text('常驻屏显')),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+      body: Column(
         children: [
           const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Text(
-              '勾选后，控制栏自动隐藏时仍会在画面顶部常驻显示对应信息。',
+              '勾选后，控制栏自动隐藏时仍会在画面顶部常驻显示对应信息。'
+              '按住左侧把手拖动可调整显示顺序。',
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ),
-          for (final (key, label, desc) in _items)
-            SwitchListTile(
-              dense: true,
-              title: Text(label, style: const TextStyle(fontSize: 14)),
-              subtitle: Text(desc,
-                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
-              value: _flags[key] ?? false,
-              onChanged: (v) {
-                setState(() => _flags[key] = v);
-                _commit();
-              },
-            ),
+          Expanded(
+            child: isTv
+                ? ListView.builder(
+                    itemCount: _order.length,
+                    itemBuilder: (context, i) => _tile(i, isTv: true),
+                  )
+                : ReorderableListView(
+                    buildDefaultDragHandles: false,
+                    onReorderItem: _reorder,
+                    children: [
+                      for (var i = 0; i < _order.length; i++) _tile(i),
+                    ],
+                  ),
+          ),
           ListTile(
             dense: true,
             title: const Text('文字大小', style: TextStyle(fontSize: 14)),
@@ -109,7 +145,7 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             child: FilledButton(
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(44),
@@ -120,6 +156,53 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _tile(int index, {bool isTv = false}) {
+    final key = _order[index];
+    final (_, label, desc) = _meta(key);
+    final tile = SwitchListTile(
+      dense: true,
+      title: Text(label, style: const TextStyle(fontSize: 14)),
+      subtitle: Text(desc,
+          style: const TextStyle(fontSize: 12, color: Colors.grey)),
+      value: _flags[key] ?? false,
+      onChanged: (v) {
+        setState(() => _flags[key] = v);
+        _commit();
+      },
+      secondary: isTv
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: '上移',
+                  icon: const Icon(Icons.arrow_upward, size: 18),
+                  onPressed: index > 0 ? () => _move(index, true) : null,
+                ),
+                IconButton(
+                  tooltip: '下移',
+                  icon: const Icon(Icons.arrow_downward, size: 18),
+                  onPressed: index < _order.length - 1
+                      ? () => _move(index, false)
+                      : null,
+                ),
+              ],
+            )
+          : ReorderableDragStartListener(
+              index: index,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 4),
+                child: Icon(Icons.drag_handle, size: 20),
+              ),
+            ),
+    );
+    if (isTv) return tile;
+    return ReorderableDelayedDragStartListener(
+      key: ValueKey(key),
+      index: index,
+      child: tile,
     );
   }
 }
