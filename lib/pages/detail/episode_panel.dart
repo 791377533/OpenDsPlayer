@@ -65,9 +65,64 @@ int? parseEpisodeJumpInput(String raw, int total) {
   return n - 1;
 }
 
+/// 跨 State 生命周期的 123 跳集信号。
+///
+/// 2026-12-08 真机复现：手机输入集数时键盘弹起 → 竖屏详情页 LayoutBuilder
+/// 高度跌破 320 → 布局分支切换 → EpisodeBoard 被 dispose 重建。弹窗 await
+/// 回来时旧 State 已 mounted=false，跳集被 mounted 保护吞掉，表现「弹窗
+/// 消失但选集页不动」。播放器内选集面板无此布局切换，故一直正常。
+/// 信号放在全局，新 State 首帧即可消费，走的仍是「定位当前」同一条 _pinTo。
+class EpisodeJumpController extends GetxController {
+  static EpisodeJumpController get to =>
+      Get.isRegistered<EpisodeJumpController>()
+          ? Get.find()
+          : Get.put(EpisodeJumpController());
+
+  final _serial = 0.obs;
+  int get serial => _serial.value;
+
+  /// 目标索引 + 校验字段：避免跨剧集/跨线路残留信号误跳
+  int index = -1;
+  int total = -1;
+  int? lineKey;
+  DateTime issuedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 信号有效期：只覆盖「键盘弹起→页面重建→弹窗提交」这几秒
+  bool get isFresh => DateTime.now().difference(issuedAt).inSeconds <= 10;
+
+  /// 一次性消费：消费后清除，避免下次进详情页首帧误跳到上次目标
+  bool _consumed = true;
+
+  void request({
+    required int idx,
+    required int total,
+    int? lineKey,
+  }) {
+    index = idx;
+    this.total = total;
+    this.lineKey = lineKey;
+    issuedAt = DateTime.now();
+    _consumed = false;
+    _serial.value++;
+  }
+
+  /// 取出并消费信号；剧集总数/线路不符或已过期时忽略且不清除。
+  int? take({required int total, required int? lineKey}) {
+    if (_consumed || !isFresh) return null;
+    if (this.total != total || this.lineKey != lineKey) return null;
+    if (index < 0 || index >= total) return null;
+    _consumed = true;
+    return index;
+  }
+}
+
 /// 「123」跳集弹窗：输入集数后返回 0-based 索引，取消/非法返回 null。
 /// fork getx 无通用 dialog，走 showDialog + Navigator.pop。
-Future<int?> showEpisodeJumpDialog(BuildContext context, int total) {
+Future<int?> showEpisodeJumpDialog(
+  BuildContext context,
+  int total, {
+  int? lineKey,
+}) {
   final ctrl = TextEditingController();
   // 防重复提交：手机键盘「完成」触发 onSubmitted 后又点「定位」会二次 pop，
   // 第二次 Navigator.of 拿到已失效 context → release 下 `navigator!` 抛
@@ -81,6 +136,13 @@ Future<int?> showEpisodeJumpDialog(BuildContext context, int total) {
     final idx = parseEpisodeJumpInput(ctrl.text, total);
     if (idx == null) return;
     submitted = true;
+    // 同步写跨 State 信号： keyboard 弹起重建页面的情况下，await 回来的
+    // 旧 State 已 mounted=false，只有新 State 能通过这条信号完成跳集。
+    EpisodeJumpController.to.request(
+      idx: idx,
+      total: total,
+      lineKey: lineKey,
+    );
     Navigator.maybeOf(dialogContext)?.pop(idx);
   }
 
@@ -130,6 +192,7 @@ Widget episodeToolbar(
   required int columns,
   required double chipsHeight,
   bool compactButtons = false,
+  int? currentLine,
   VoidCallback? onLocateCurrent,
   ValueChanged<int>? onJumpToEpisode,
 }) {
@@ -188,6 +251,7 @@ Widget episodeToolbar(
             final idx = await showEpisodeJumpDialog(
               Get.context ?? context,
               total,
+              lineKey: currentLine,
             );
             if (idx != null) onJumpToEpisode(idx);
           },
@@ -530,6 +594,23 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   }
 
   /// 定位到当前播放集（所在分组 + 高亮）；预览非播放线路时 currentIndex=-1 忽略
+  /// 消费 123 跳集信号：新 State 首帧也能拿到目标，走「定位当前」同一条 _pinTo。
+  /// 键盘弹起重建页面后，弹窗 await 回来的旧 State 已失效，只有此路可达。
+  void _consumeJumpSignal() {
+    final jump = EpisodeJumpController.to;
+    final serial = jump.serial; // Obx 依赖：信号写入时触发重建
+    if (serial == 0) return;
+    final idx = jump.take(
+      total: widget.episodes.length,
+      lineKey: widget.currentLine,
+    );
+    if (idx == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _pinTo(idx);
+    });
+  }
+
   void _locateCurrent() => _pinTo(widget.currentIndex);
 
   /// 123 跳集：定位到输入集所在分组并高亮
@@ -606,6 +687,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     return Material(
       type: MaterialType.transparency,
       child: Obx(() {
+      _consumeJumpSignal();
       // 渲染侧按当前形态收紧（横屏设过 12 后切回竖屏，Pref 里仍是 12，
       // 竖屏网格会被挤爆——set 时 clamp 不够，取值时再夹一道）
       final columns = ctl.columns.value.clamp(1, isLandscapeUiForm ? 12 : 6);
@@ -643,6 +725,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
           onToggleOrder: widget.onToggleOrder,
           columns: columns,
           chipsHeight: 32,
+          currentLine: widget.currentLine,
           onLocateCurrent: _locateCurrent,
           onJumpToEpisode: _jumpToEpisode,
         ),
@@ -743,6 +826,23 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
   }
 
   /// 定位到当前播放集（所在分组 + 高亮）；预览非播放线路 currentIndex=-1 忽略
+  /// 消费 123 跳集信号：新 State 首帧也能拿到目标，走「定位当前」同一条 _pinTo。
+  /// 键盘弹起重建页面后，弹窗 await 回来的旧 State 已失效，只有此路可达。
+  void _consumeJumpSignal() {
+    final jump = EpisodeJumpController.to;
+    final serial = jump.serial; // Obx 依赖：信号写入时触发重建
+    if (serial == 0) return;
+    final idx = jump.take(
+      total: widget.episodes.length,
+      lineKey: widget.currentLine,
+    );
+    if (idx == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _pinTo(idx);
+    });
+  }
+
   void _locateCurrent() => _pinTo(widget.currentIndex);
 
   /// 123 跳集：定位到输入集所在分组并高亮
@@ -864,6 +964,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
     // Obx 包整体：布局弹窗改列数/按钮高度后实时刷新（Obx 内同步读 .value；
     // 高度值必须在同步段读出，LayoutBuilder builder 内读 Rx 不注册依赖）
     return Obx(() {
+    _consumeJumpSignal();
     // 渲染侧按当前形态收紧（同 EpisodeGrid：横屏设 12 切回竖屏防挤爆）
     final columns = ctl.columns.value.clamp(1, isLandscapeUiForm ? 12 : 6);
     final tileHeight = ctl.tileHeight.value;
@@ -913,6 +1014,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
                 columns: columns,
                 chipsHeight: 28,
                 compactButtons: true,
+                currentLine: widget.currentLine,
                 onLocateCurrent: _locateCurrent,
                 onJumpToEpisode: _jumpToEpisode,
               ),
