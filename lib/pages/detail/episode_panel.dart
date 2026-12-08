@@ -673,27 +673,32 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
     _scrollToTarget(idx);
   }
 
-  /// 详情页网格是唯一滚动区，切组后滚到目标所在行
+  /// 详情页网格是唯一滚动区，切组后滚到目标所在行。
+  /// 必须等重建完成（下一帧）再滚：setState 当帧 maxScrollExtent 还是旧分组
+  /// 的值，切到更大分组时目标会被 clamp 到旧底部，滚不到目标行。
   void _scrollToTarget(int idx) {
-    final ctrl = _gridController;
-    if (!ctrl.hasClients) return;
-    final slice = episodeSliceIndices(
-      widget.episodes.length,
-      _pageGroup,
-      kEpisodePageSize,
-      widget.orderReversed,
-    );
-    final pos = slice.indexOf(idx);
-    if (pos < 0) return;
-    final columns = EpisodeLayoutController.to.columns.value
-        .clamp(1, isLandscapeUiForm ? 12 : 6);
-    final row = pos ~/ columns;
-    final tileH = EpisodeLayoutController.to.tileHeight.value + 4;
-    ctrl.animateTo(
-      (row * tileH).clamp(0.0, ctrl.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctrl = _gridController;
+      if (!ctrl.hasClients) return;
+      final slice = episodeSliceIndices(
+        widget.episodes.length,
+        _pageGroup,
+        kEpisodePageSize,
+        widget.orderReversed,
+      );
+      final pos = slice.indexOf(idx);
+      if (pos < 0) return;
+      final columns = EpisodeLayoutController.to.columns.value
+          .clamp(1, isLandscapeUiForm ? 12 : 6);
+      final row = pos ~/ columns;
+      final tileH = EpisodeLayoutController.to.tileHeight.value + 4;
+      ctrl.animateTo(
+        (row * tileH).clamp(0.0, ctrl.position.maxScrollExtent),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    });
   }
 
   final ScrollController _gridController = ScrollController();
