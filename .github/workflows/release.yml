@@ -300,27 +300,12 @@ jobs:
           VER: ${{ steps.ver.outputs.ver }}
         run: |
           TAG="v$VER"
-          notes="pack/release_notes_v$VER.md"
-          # 兜底说明：宁可用固定文案也不 generate-notes——后者会把 commit message
-          # 原样贴到 Release 正文（用户多次反馈「这文字咋又出来了」）。
-          if [ ! -f "$notes" ]; then
-            changelog="docs/changelog/$VER.md"
-            if [ -f "$changelog" ]; then
-              cp "$changelog" "$notes"
-            else
-              {
-                echo "## $VER"
-                echo
-                echo "本次更新：Bug 修复与体验优化，详见应用内更新日志。"
-                echo
-                echo "下载：Android arm64 APK / Windows x64 7z / MPV 插件 APK（见下方 Assets）。"
-              } > "$notes"
-            fi
-          fi
+          # Release 正文保持为空：用户明确要求页面不显示任何说明文字。
+          # 既不用 --generate-notes（会把 commit message 贴出来），也不写 notes-file。
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" pack/dist/* --clobber
-            # 已存在的 Release 若正文被清空/写成 commit message，一并纠正为正式说明
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes"
+            # 已存在的 Release 若被写入正文（含历史 commit message），清空它
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes ""
           else
-            gh release create "$TAG" pack/dist/* --title "DsPlayer Open $TAG" --notes-file "$notes"
+            gh release create "$TAG" pack/dist/* --title "DsPlayer Open $TAG" --notes ""
           fi
