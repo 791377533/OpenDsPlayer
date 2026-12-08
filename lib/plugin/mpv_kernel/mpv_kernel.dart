@@ -357,6 +357,19 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
         player.setProperty('referrer', _mpvReferer!);
       }
 
+      // 切集过桥帧（2026-12-08 竞态修复）：open() 前抓旧集最后一帧盖住
+      // 即将到来的黑 texture。此刻旧帧仍在解码器（open 尚未调用），
+      // 且本方法开头的 clearFrozenFrame 已执行完，不会再被清掉。
+      // 抓帧失败静默回落原行为；新集 videoParams 到达后 150ms 自动撤帧。
+      if (consumeSwitchFrame()) {
+        try {
+          final bridge = await _mpv?.screenshot();
+          if (bridge != null) setFrozenFrame(bridge);
+        } catch (_) {
+          // 截图失败：无过桥帧，回落原行为（黑底 + 首帧到达后正常显示）
+        }
+      }
+
       await player.open(
         Media(video, start: seekTo, extras: extras.isEmpty ? null : extras),
         play: false,

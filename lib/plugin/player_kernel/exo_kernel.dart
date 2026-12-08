@@ -432,6 +432,9 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
     // 播放诊断会话（HARMONY-DIAG-DESIGN §4.3）：一次 setDataSource 一会话
     firstFrameAt = null;
     clearFrozenFrame();
+    // 消费切集过桥预约：Exo 用 _frozenVc 换帧（非 frozenFrame 过桥），此处
+    // 取用即清，避免预约标志跨会话泄漏到下一次内核切换
+    consumeSwitchFrame();
     PlayDiag.sessionStart(
       dataSource.videoSource,
       kernel: 'exo',

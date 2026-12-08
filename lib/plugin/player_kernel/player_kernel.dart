@@ -10,6 +10,7 @@ import 'package:ds_player/models/danmaku/danmaku_model.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_capabilities.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
+import 'package:ds_player/services/player/switch_frame_bridge.dart';
 import 'package:ds_player/services/subtitle/sub_entry.dart';
 import 'package:ds_player/utils/duration_utils.dart';
 import 'package:ds_player/utils/image_save.dart' show saveImageBytes;
@@ -104,6 +105,20 @@ abstract class PlayerKernel extends GetxController {
     frozenFrame.value = null;
     old?.dispose();
   }
+
+  /// 切集过桥「预约」（2026-12-08 竞态修复）：宿主在 playEpisode 入口只
+  /// 发信号，由内核 setDataSource 在 open() 前抓旧帧——那一刻旧帧还在
+  /// 解码器、纹理尚未清黑，时序可控。旧实现宿主异步 await screenshot，
+  /// 与 setDataSource 同步的 clearFrozenFrame/firstFrameAt=null 竞态，
+  /// 过桥帧从未真正显示（用户持续反馈换集黑屏）。
+  final SwitchFrameBridge _switchFrameBridge = SwitchFrameBridge();
+
+  /// 宿主切集时预约过桥帧（同步、零开销，不带 UI/IO）
+  void prepareSwitchFrame() => _switchFrameBridge.request();
+
+  /// 内核在 setDataSource 的 open() 前消费预约：返回是否需要抓帧。
+  /// 取用即清，保证一次切集只抓一帧；无预约的首次起播不抓、零开销。
+  bool consumeSwitchFrame() => _switchFrameBridge.consume();
 
   void notifyFirstFrame() {
     if (firstFrameAt != null) return;
