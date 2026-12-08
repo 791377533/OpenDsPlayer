@@ -69,11 +69,19 @@ int? parseEpisodeJumpInput(String raw, int total) {
 /// fork getx 无通用 dialog，走 showDialog + Navigator.pop。
 Future<int?> showEpisodeJumpDialog(BuildContext context, int total) {
   final ctrl = TextEditingController();
+  // 防重复提交：手机键盘「完成」触发 onSubmitted 后又点「定位」会二次 pop，
+  // 第二次 Navigator.of 拿到已失效 context → release 下 `navigator!` 抛
+  // "Null check operator used on a null value"（2026-12-08 真机日志实锤）。
+  var submitted = false;
   // 必须用 dialog 自身的 context pop：外部 context（尤其 rootNavigator）
   // 可能不在 dialog 所在的 Navigator 栈上，导致「定位」点了没反应、弹窗不消失。
+  // 用 maybeOf 而非 of：context 在退出动画期失效时静默返回，不再抛空检查。
   void submit(BuildContext dialogContext) {
+    if (submitted) return;
     final idx = parseEpisodeJumpInput(ctrl.text, total);
-    if (idx != null) Navigator.of(dialogContext).pop(idx);
+    if (idx == null) return;
+    submitted = true;
+    Navigator.maybeOf(dialogContext)?.pop(idx);
   }
 
   // 勿 dispose ctrl：showDialog future 在 pop 即完成（不等退出动画），
@@ -95,7 +103,7 @@ Future<int?> showEpisodeJumpDialog(BuildContext context, int total) {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(),
+          onPressed: () => Navigator.maybeOf(dialogContext)?.pop(),
           child: const Text('取消'),
         ),
         FilledButton(
@@ -172,7 +180,15 @@ Widget episodeToolbar(
       if (onJumpToEpisode != null)
         TextButton(
           onPressed: () async {
-            final idx = await showEpisodeJumpDialog(context, total);
+            // 详情页 400ms 缓存 ticker 会让外层的 Obx 频繁重建，传进来的
+            // context 可能在弹窗展示期失效；material_ui 的 showDialog 在构造
+            // route 时还会读它的 Theme/MediaQuery/Directionality，失效即抛
+            // "Null check operator used on a null value" 并中断后续跳集回调。
+            // 统一取根 Navigator 的 context（生命周期稳定、主题齐全）。
+            final idx = await showEpisodeJumpDialog(
+              Get.context ?? context,
+              total,
+            );
             if (idx != null) onJumpToEpisode(idx);
           },
           style: TextButton.styleFrom(
@@ -504,6 +520,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   int get _groupCount => (widget.episodes.length / kEpisodePageSize).ceil();
 
   void _pinTo(int idx) {
+    if (!mounted) return;
     if (idx < 0 || idx >= widget.episodes.length) return;
     setState(() {
       _pageGroup = idx ~/ kEpisodePageSize;
@@ -715,6 +732,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
   int get _groupCount => (widget.episodes.length / kEpisodePageSize).ceil();
 
   void _pinTo(int idx) {
+    if (!mounted) return;
     if (idx < 0 || idx >= widget.episodes.length) return;
     setState(() {
       _pageGroup = idx ~/ kEpisodePageSize;

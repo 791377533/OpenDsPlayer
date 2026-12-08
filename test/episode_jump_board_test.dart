@@ -92,4 +92,48 @@ void main() {
     expect(find.text('9'), findsOneWidget, reason: '播放集变化不应冲掉手动跳集');
     expect(find.text('101'), findsNothing, reason: '不应跳回播放集所在组');
   });
+
+  testWidgets('详情页列表对象刷新但内容不变，不应解除跳集钉住', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final eps = List<T4Episode>.generate(
+      4199,
+      (i) => T4Episode(name: '${i + 1}', url: 'u$i'),
+    );
+    late StateSetter hostSetState;
+    var hostEps = eps;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              hostSetState = setState;
+              return SizedBox(
+                height: 600,
+                child: EpisodeBoard(
+                  episodes: hostEps,
+                  currentIndex: 4198,
+                  onSelected: (_) {},
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('123'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '9');
+    await tester.tap(find.widgetWithText(FilledButton, '定位'));
+    await tester.pumpAndSettle();
+    expect(find.text('9'), findsOneWidget, reason: '跳转先生效应');
+
+    // 详情页 Rx 刷新常会生成等量同内容的新列表对象，不应视为换线路。
+    hostSetState(() => hostEps = List<T4Episode>.of(eps));
+    await tester.pumpAndSettle();
+    expect(find.text('9'), findsOneWidget, reason: '列表对象刷新不应解钉');
+    expect(find.text('4151'), findsNothing, reason: '不应跳回播放集所在组');
+  });
 }
