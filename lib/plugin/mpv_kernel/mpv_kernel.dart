@@ -518,6 +518,10 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
         }
       }),
       s.position.listen((pos) {
+        // 切集过桥帧撤帧信号之一：position 首次推进 = demuxer/解码器已真正
+        // 输出，比 videoParams（仅拿到尺寸）更接近首帧上屏。基类在无过桥帧
+        // 时是零开销空操作，正常播放不受影响。
+        notifyDecodedOutput();
         // 事件源加倍：有声播放 position 必然持续到达，单点 playing 未到
         // 也能解除 loading 蒙层
         if (dataStatus.value == DataStatus.loading) {

@@ -11,6 +11,7 @@ import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_capabilities.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/player/switch_frame_bridge.dart';
+import 'package:ds_player/services/player/switch_frame_handoff.dart';
 import 'package:ds_player/services/subtitle/sub_entry.dart';
 import 'package:ds_player/utils/duration_utils.dart';
 import 'package:ds_player/utils/image_save.dart' show saveImageBytes;
@@ -87,23 +88,55 @@ abstract class PlayerKernel extends GetxController {
   /// 只在显式切集时由宿主写入，首帧到达即回收，不参与正常播放内存。
   final Rxn<ui.Image?> frozenFrame = Rxn<ui.Image?>();
   Timer? _frozenFrameClearTimer;
+  /// 总超时兜底：异常源双信号不齐时强制撤帧，防旧帧永久挂住。
+  Timer? _frozenFrameMaxTimer;
+  /// 撤帧双信号策略（params + output 齐备才撤，见 switch_frame_handoff.dart）。
+  final SwitchFrameHandoff _switchFrameHandoff = SwitchFrameHandoff();
 
   /// 写入过桥帧（同一内核只保留一张，旧帧立即释放）
   void setFrozenFrame(ui.Image frame) {
     _frozenFrameClearTimer?.cancel();
     _frozenFrameClearTimer = null;
+    _frozenFrameMaxTimer?.cancel();
+    _frozenFrameMaxTimer = null;
+    _switchFrameHandoff.reset();
     final old = frozenFrame.value;
     frozenFrame.value = frame;
     if (old != null && !identical(old, frame)) old.dispose();
+    // 总超时兜底：异常源首帧永不就绪也不能让旧帧永久盖住新画面。
+    _frozenFrameMaxTimer = Timer(kSwitchFrameMaxHold, () {
+      if (frozenFrame.value != null) clearFrozenFrame();
+    });
   }
 
   /// 撤销过桥帧并释放解码内存（新源入口 / 首帧就绪 / 内核销毁共用）
   void clearFrozenFrame() {
     _frozenFrameClearTimer?.cancel();
     _frozenFrameClearTimer = null;
+    _frozenFrameMaxTimer?.cancel();
+    _frozenFrameMaxTimer = null;
+    _switchFrameHandoff.reset();
     final old = frozenFrame.value;
     frozenFrame.value = null;
     old?.dispose();
+  }
+
+  /// 撤销过桥帧的「延迟提交」：双信号齐备后留极短纹理缓冲再撤，
+  /// 避免 videoParams 到但纹理尚未换帧时露黑（用户感知的「停一下」）。
+  void _scheduleFrozenFrameHandoff() {
+    if (frozenFrame.value == null || !_switchFrameHandoff.ready) return;
+    _frozenFrameClearTimer?.cancel();
+    _frozenFrameClearTimer = Timer(kSwitchFrameSettle, () {
+      if (frozenFrame.value != null) clearFrozenFrame();
+    });
+  }
+
+  /// 解码输出信号（position 流首次推进）：与 videoParams 构成撤帧双信号。
+  /// 只有 MPV 内核在切集过桥期间调用；无过桥帧时零开销。
+  void notifyDecodedOutput() {
+    if (frozenFrame.value == null) return;
+    _switchFrameHandoff.onOutput();
+    _scheduleFrozenFrameHandoff();
   }
 
   /// 切集过桥「预约」（2026-12-08 竞态修复）：宿主在 playEpisode 入口只
@@ -129,11 +162,12 @@ abstract class PlayerKernel extends GetxController {
         start == null
             ? ''
             : 'latency=${firstFrameAt!.difference(start).inMilliseconds}ms');
-    // videoParams 早于纹理真正换帧：留 150ms 过桥再撤，避免刚撤就露黑。
-    _frozenFrameClearTimer?.cancel();
-    _frozenFrameClearTimer = Timer(const Duration(milliseconds: 150), () {
-      if (frozenFrame.value != null) clearFrozenFrame();
-    });
+    // 2026-12-08 二次优化：videoParams 只代表解码器拿到尺寸，早于纹理真正
+    // 出画。单一 videoParams + 固定 150ms 会在慢源上撤早露黑。改由双信号
+    // （params + position 输出）驱动撤帧，等待旧画面延续到新画面就绪。
+    if (frozenFrame.value == null) return;
+    _switchFrameHandoff.onParams();
+    _scheduleFrozenFrameHandoff();
   }
 
   /// 加载数据源（各内核实现）
