@@ -69,11 +69,15 @@ int? parseEpisodeJumpInput(String raw, int total) {
 /// fork getx 无通用 dialog，走 showDialog + Navigator.pop。
 Future<int?> showEpisodeJumpDialog(BuildContext context, int total) {
   final ctrl = TextEditingController();
-  void submit() {
+  // 必须用 dialog 自身的 context pop：外部 context（尤其 rootNavigator）
+  // 可能不在 dialog 所在的 Navigator 栈上，导致「定位」点了没反应、弹窗不消失。
+  void submit(BuildContext dialogContext) {
     final idx = parseEpisodeJumpInput(ctrl.text, total);
-    if (idx != null) Navigator.of(context, rootNavigator: true).pop(idx);
+    if (idx != null) Navigator.of(dialogContext).pop(idx);
   }
 
+  // 勿 dispose ctrl：showDialog future 在 pop 即完成（不等退出动画），
+  // 动画期 TextField 仍持引用，拆树 removeListener 撞 disposed 断言（同浏览器页）
   return showDialog<int>(
     context: context,
     builder: (dialogContext) => AlertDialog(
@@ -83,7 +87,7 @@ Future<int?> showEpisodeJumpDialog(BuildContext context, int total) {
         autofocus: true,
         keyboardType: TextInputType.number,
         textInputAction: TextInputAction.done,
-        onSubmitted: (_) => submit(),
+        onSubmitted: (_) => submit(dialogContext),
         decoration: InputDecoration(
           hintText: '输入 1-$total 之间的集数',
           border: const OutlineInputBorder(),
@@ -94,12 +98,13 @@ Future<int?> showEpisodeJumpDialog(BuildContext context, int total) {
           onPressed: () => Navigator.of(dialogContext).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(onPressed: submit, child: const Text('定位')),
+        FilledButton(
+          onPressed: () => submit(dialogContext),
+          child: const Text('定位'),
+        ),
       ],
     ),
   );
-  // 勿 dispose ctrl：showDialog future 在 pop 即完成（不等退出动画），
-  // 动画期 TextField 仍持引用，拆树 removeListener 撞 disposed 断言（同浏览器页）
 }
 
 /// 选集工具行（弹层 EpisodeGrid / 详情 EpisodeBoard 两形态共用，P3-3 上提）：
@@ -149,7 +154,8 @@ Widget episodeToolbar(
       else
         const Spacer(),
       // 定位当前集 / 123 跳集（红色文字按钮，2026-12-08 用户需求）
-      // 放在 chips 之后、排序之前；紧凑态（详情页）沿用零 padding 规格
+      // 放在 chips 之后、排序之前；紧凑态（详情页）沿用零 padding 规格。
+      // 2026-12-08 二次反馈：「定位当前」简化为「定位」，两钮之间留空隙避免挨太近。
       if (onLocateCurrent != null)
         TextButton(
           onPressed: onLocateCurrent,
@@ -159,8 +165,10 @@ Widget episodeToolbar(
             minimumSize: btnConstraints == null ? null : const Size(0, 32),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          child: const Text('定位当前', style: TextStyle(fontSize: 12)),
+          child: const Text('定位', style: TextStyle(fontSize: 12)),
         ),
+      if (onLocateCurrent != null && onJumpToEpisode != null)
+        const SizedBox(width: 10),
       if (onJumpToEpisode != null)
         TextButton(
           onPressed: () async {

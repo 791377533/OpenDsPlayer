@@ -47,8 +47,15 @@ List<Widget> buildPlayerSection(
         leading: const Icon(Icons.stay_current_landscape_outlined, size: 20),
         title: const Text('超分辨率', style: TextStyle(fontSize: 14)),
         subtitle: Text(
-          '当前：${kernel.superResolutionType.value.label}',
-          style: const TextStyle(fontSize: 12),
+          kernel.superResolutionSuppressed.value
+              ? '已选：${kernel.superResolutionType.value.label} · 软件渲染下自动禁用（开硬件渲染生效）'
+              : '当前：${kernel.effectiveSuperResolution.value.label}',
+          style: TextStyle(
+            fontSize: 12,
+            color: kernel.superResolutionSuppressed.value
+                ? Colors.orangeAccent
+                : null,
+          ),
         ),
         onTap: () async {
           final picked = await showEnumDialog<SuperResolutionType>(

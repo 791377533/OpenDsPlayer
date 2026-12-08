@@ -462,6 +462,8 @@ class KernelBottomBar extends StatelessWidget {
 
   Widget _superResolutionMenu(BuildContext context) => Obx(() {
         final type = kernel.superResolutionType.value;
+        final effective = kernel.effectiveSuperResolution.value;
+        final suppressed = kernel.superResolutionSuppressed.value;
         return _tvMenuBtn<SuperResolutionType>(
         onActivate: () => _showPickSheet<SuperResolutionType>(
           context,
@@ -474,7 +476,10 @@ class KernelBottomBar extends StatelessWidget {
           onPick: kernel.setShader,
         ),
         child: PopupMenuButton<SuperResolutionType>(
-          tooltip: '超分辨率',
+          tooltip: suppressed
+              ? '超分辨率：当前软件渲染，Anime4K 卷积走 CPU 会卡顿，已自动禁用；'
+                  '开启「硬件渲染」后按所选档位生效'
+              : '超分辨率',
           requestFocus: false,
           initialValue: type,
           color: _menuColor,
@@ -497,8 +502,13 @@ class KernelBottomBar extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Text(
-              type.label,
-              style: const TextStyle(color: Colors.white, fontSize: 12),
+              // 显示真实生效档位：软渲被抑制时即便偏好是效率/画质也显示禁用，
+              // 避免「选了没起作用」的困惑；偏好仍保留，开硬渲后自动恢复。
+              suppressed ? '${effective.label}(软渲)' : effective.label,
+              style: TextStyle(
+                color: suppressed ? Colors.orangeAccent : Colors.white,
+                fontSize: 12,
+              ),
             ),
           ),
           ),

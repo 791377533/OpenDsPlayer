@@ -663,9 +663,20 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     } else {
       type = superResolutionType.value;
     }
+    // 生效档位：软件渲染下 Anime4K CNN 卷积走 CPU 必卡（用户实测图片序列
+    // m3u8 流「选效率仍卡」）。偏好保留在 superResolutionType，真实下发的
+    // 是 effectiveSuperResolution；开硬件渲染后自动恢复用户偏好档。
+    final effective = effectiveSuperResolutionOf(
+      type,
+      hwRender: Pref.hwRender,
+    );
+    effectiveSuperResolution.value = effective;
+    superResolutionSuppressed.value =
+        type != SuperResolutionType.disable &&
+        effective == SuperResolutionType.disable;
     // glsl-shaders 写经守卫（闭包直接 await 无 catch，dispose 竞态裸抛）；
     // shader 落盘刻意留在守卫外——落盘失败是真实初始化错误须走 init.error
-    switch (type) {
+    switch (effective) {
       case SuperResolutionType.disable:
         await MpvWriteGuard.async(
           'glsl.clr',

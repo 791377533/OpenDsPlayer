@@ -1043,10 +1043,20 @@ abstract class PlayerKernel extends GetxController {
   // ===== 内核能力位（子类按真实能力覆写，docs/player/CONTROL-BAR-UNIFY-DESIGN.md §3.1） =====
   KernelCapabilities get capabilities => const KernelCapabilities();
 
-  /// 超分辨率状态（仅 capabilities.superResolution 的内核消费；
-  /// 基类默认禁用，mpv 子类按片源类型回填记忆值）
+  /// 超分辨率「用户偏好档位」（设置页/三点面板记用户选择；未必真实生效）。
+  /// 基类默认禁用，mpv 子类按片源类型回填记忆值。
   final Rx<SuperResolutionType> superResolutionType =
       SuperResolutionType.disable.obs;
+
+  /// 超分「真实生效档位」（mpv 子类按渲染条件派生：软件渲染/高分辨率源
+  /// 会把 CNN shader 抑制为 disable，避免 CPU 卷积卡顿）。UI 显示这个，
+  /// 避免「选了效率档却没生效」的困惑；基类无派生能力，与偏好一致。
+  final Rx<SuperResolutionType> effectiveSuperResolution =
+      SuperResolutionType.disable.obs;
+
+  /// 当前超分是否被抑制（偏好非 disable、但真实生效为 disable）。
+  /// UI 据此提示用户「软件渲染下 Anime4K 自动关闭」，可点开硬件渲染。
+  final RxBool superResolutionSuppressed = false.obs;
 
   /// 切换超分 shader（默认 no-op；mpv 子类实现；无参 = 重应用当前选择）
   Future<void> setShader([SuperResolutionType? type]) async {}
