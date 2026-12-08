@@ -33,6 +33,18 @@ void main() {
         effectiveSuperResolutionOf(SuperResolutionType.disable, hwRender: true),
         SuperResolutionType.disable,
       );
+      expect(
+        effectiveSuperResolutionOf(SuperResolutionType.fsr, hwRender: true),
+        SuperResolutionType.fsr,
+        reason: 'FSR 是轻量空间超分，硬渲下应放行用户偏好',
+      );
+    });
+
+    test('FSR 档位追加在末尾，既有 Pref index 0/1/2 不变', () {
+      expect(SuperResolutionType.disable.index, 0);
+      expect(SuperResolutionType.efficiency.index, 1);
+      expect(SuperResolutionType.quality.index, 2);
+      expect(SuperResolutionType.fsr.index, 3);
     });
   });
 }

@@ -649,7 +649,9 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     if (_shadersDir != null) return _shadersDir!;
     return _shadersDir = await AssetUtils.getOrCopy(
       'assets/shaders',
-      Assets.mpvAnime4KShaders.followedBy(Assets.mpvAnime4KShadersLite),
+      Assets.mpvAnime4KShaders
+          .followedBy(Assets.mpvAnime4KShadersLite)
+          .followedBy([Assets.mpvFsrShader]),
       path.join(appSupportDirPath, 'anime_shaders'),
     );
   }
@@ -699,6 +701,18 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
         await MpvWriteGuard.async(
           'glsl.set',
           () => player.command(['change-list', 'glsl-shaders', 'set', full]),
+        );
+      case SuperResolutionType.fsr:
+        // FSRCNNX 单文件（纯 fragment hook，vo=libmpv 的 OpenGL 路径可用，
+        // 不含 compute 段）。与 Anime4K 互斥，同样走 change-list set，
+        // 切换档位即整组替换。
+        final fsr = PathUtils.buildShadersAbsolutePath(
+          await _shadersDirReady,
+          const [Assets.mpvFsrShader],
+        );
+        await MpvWriteGuard.async(
+          'glsl.set',
+          () => player.command(['change-list', 'glsl-shaders', 'set', fsr]),
         );
     }
   }

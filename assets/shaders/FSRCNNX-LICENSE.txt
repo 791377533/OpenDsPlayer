@@ -1,0 +1,19 @@
+FSRCNNX.glsl — third-party shader attribution
+==============================================
+
+Source:  https://github.com/igv/FSRCNN-TensorFlow
+File:    FSRCNNX_x2_8-0-4-1.glsl (release 1.1), redistributed as FSRCNNX.glsl
+Author:  igv
+License: GNU Lesser General Public License v3.0 or later (LGPL-3.0-or-later)
+
+This shader is NOT developed by this project. It is bundled, unmodified,
+as an optional upscaling filter for the MPV kernel. Its copyright and license
+remain with the original author.
+
+The full text of the LGPL v3 is available at:
+  https://www.gnu.org/licenses/lgpl-3.0.txt
+
+Corresponding source (including the training code and other shader variants)
+is available from the upstream repository listed above.
+
+The other Anime4K shaders in this directory are MIT-licensed (see LICENSE).

@@ -9,5 +9,5 @@ abstract final class Constants {
   /// pubspec 的 semver 两者都不接受）。
   /// 应用内更新比对与本页展示统一取这里，发版时与 android/version-name.txt
   /// 同步递增；pubspec 只保留 x.y.z+build 供打包器使用。
-  static const String releaseVersion = '1.0.2-202612081543';
+  static const String releaseVersion = '1.0.2-202612081749';
 }

@@ -4,6 +4,9 @@ enum SuperResolutionType with EnumWithLabel {
   disable('禁用'),
   efficiency('效率'),
   quality('画质'),
+  /// FSRCNNX（FSR 系 CNN 超分，纯 fragment，vo=libmpv 下可用）。
+  /// 追加在末尾，保持 disable/efficiency/quality 的 index 0/1/2 不变（Pref 按 index 存）。
+  fsr('FSR'),
   ;
 
   @override

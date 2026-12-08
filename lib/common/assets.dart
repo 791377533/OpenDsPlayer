@@ -44,6 +44,10 @@ abstract final class Assets {
     'Anime4K_Upscale_CNN_x2_M.glsl',
   ];
 
+  /// FSRCNNX x2 8-0-4-1（igv，LGPL-3.0，纯 fragment，vo=libmpv 可用）。
+  /// 与 Anime4K 互斥走同一条 change-list glsl-shaders 链路。
+  static const mpvFsrShader = 'FSRCNNX.glsl';
+
   static const mpvAnime4KShadersLite = [
     'Anime4K_Clamp_Highlights.glsl',
     'Anime4K_Restore_CNN_M.glsl',
