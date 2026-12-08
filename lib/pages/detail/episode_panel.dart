@@ -495,35 +495,55 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   /// 定位/跳转的目标集索引（0-based）；高亮描边，翻页或切集后清除
   int? _jumpTarget;
 
+  /// 用户手动翻页/定位/123 跳集后置位：钉住目标分组，不再被连播的
+  /// currentIndex 变化拉回播放集所在组（2026-12-08 手机详情页实锤：
+  /// 输入 9 点定位后刚跳到 1-50，下一集自动播放立刻把页面拉回 4151-4198）。
+  /// 点集数、换线路才解除。
+  bool _manualPinned = false;
+
   int get _groupCount => (widget.episodes.length / kEpisodePageSize).ceil();
 
-  /// 定位到当前播放集（所在分组 + 高亮）；预览非播放线路时 currentIndex=-1 忽略
-  void _locateCurrent() {
-    final idx = widget.currentIndex;
+  void _pinTo(int idx) {
     if (idx < 0 || idx >= widget.episodes.length) return;
     setState(() {
       _pageGroup = idx ~/ kEpisodePageSize;
       _jumpTarget = idx;
+      _manualPinned = true;
     });
   }
 
+  /// 定位到当前播放集（所在分组 + 高亮）；预览非播放线路时 currentIndex=-1 忽略
+  void _locateCurrent() => _pinTo(widget.currentIndex);
+
   /// 123 跳集：定位到输入集所在分组并高亮
-  void _jumpToEpisode(int idx) {
-    if (idx < 0 || idx >= widget.episodes.length) return;
+  void _jumpToEpisode(int idx) => _pinTo(idx);
+
+  void _onPageChanged(int i) {
     setState(() {
-      _pageGroup = idx ~/ kEpisodePageSize;
-      _jumpTarget = idx;
+      _pageGroup = i;
+      _jumpTarget = null;
+      _manualPinned = true;
     });
+  }
+
+  void _onSelected(int i) {
+    _manualPinned = false;
+    _jumpTarget = null;
+    widget.onSelected(i);
   }
 
   @override
   void didUpdateWidget(EpisodeGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 只在「当前集真的变化」时才跟随其分组。此前无条件重置 _pageGroup，
-    // 而父级 Obx 会因 400ms 缓存进度 ticker 频繁重建本组件 —— 手动 123
-    // 跳集刚 setState 设好的目标分组会被下一次父级重建立刻冲回去，
-    // 表现「弹窗消失但选集页没变化」（2026-12-08 详情页实测）。
-    // 跳集高亮同样只在播放集变化时清除。
+    // 换线路/换数据源后钉住语义失效，恢复跟随播放集。
+    if (oldWidget.episodes != widget.episodes ||
+        oldWidget.currentLine != widget.currentLine) {
+      _manualPinned = false;
+      _jumpTarget = null;
+    }
+    // 用户主动跳过的分组优先于播放集变化；否则连播/缓存 ticker 会把
+    // 刚跳到的目标组冲掉，表现「弹窗消失但选集页没变化」。
+    if (_manualPinned) return;
     final nextGroup = pageGroupAfterUpdate(
       currentIndex: widget.currentIndex,
       oldCurrentIndex: oldWidget.currentIndex,
@@ -601,10 +621,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
           groupCount: _groupCount,
           pageGroup: _pageGroup,
           total: widget.episodes.length,
-          onPageChanged: (i) => setState(() {
-            _pageGroup = i;
-            _jumpTarget = null;
-          }),
+          onPageChanged: _onPageChanged,
           orderReversed: widget.orderReversed,
           onToggleOrder: widget.onToggleOrder,
           columns: columns,
@@ -631,7 +648,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
             cs,
             name: widget.episodes[slice[i]].name,
             selected: slice[i] == widget.currentIndex,
-            onTap: () => widget.onSelected(slice[i]),
+            onTap: () => _onSelected(slice[i]),
             cached: widget.cachedIndices.contains(slice[i]),
             highlighted: slice[i] == _jumpTarget,
             // 横屏详情进页焦点落选集首格（评估拍板：消除「第一下方向键
@@ -686,30 +703,45 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
   /// 定位/跳转目标集索引（0-based），描边高亮，翻页/切集后清除
   int? _jumpTarget;
 
+  /// 用户手动翻页/定位/123 跳集后置位：钉住目标分组，不被连播的
+  /// currentIndex 变化拉回（2026-12-08 手机详情页实锤：输入 9 点定位后
+  /// 刚跳到 1-50，下一集自动播放立刻把页面拉回 4151-4198）。
+  /// 点集数、换线路才解除。
+  bool _manualPinned = false;
+
   /// 有线路就显示线路行（单线路也显示名字，用户可感知当前线路来源）
   bool get _hasMultiLines => widget.lines != null && widget.lines!.isNotEmpty;
 
   int get _groupCount => (widget.episodes.length / kEpisodePageSize).ceil();
 
-  /// 定位到当前播放集（所在分组 + 高亮）；预览非播放线路 currentIndex=-1 忽略
-  void _locateCurrent() {
-    final idx = widget.currentIndex;
+  void _pinTo(int idx) {
     if (idx < 0 || idx >= widget.episodes.length) return;
     setState(() {
       _pageGroup = idx ~/ kEpisodePageSize;
       _jumpTarget = idx;
+      _manualPinned = true;
     });
     _scrollToTarget(idx);
   }
 
+  /// 定位到当前播放集（所在分组 + 高亮）；预览非播放线路 currentIndex=-1 忽略
+  void _locateCurrent() => _pinTo(widget.currentIndex);
+
   /// 123 跳集：定位到输入集所在分组并高亮
-  void _jumpToEpisode(int idx) {
-    if (idx < 0 || idx >= widget.episodes.length) return;
+  void _jumpToEpisode(int idx) => _pinTo(idx);
+
+  void _onPageChanged(int i) {
     setState(() {
-      _pageGroup = idx ~/ kEpisodePageSize;
-      _jumpTarget = idx;
+      _pageGroup = i;
+      _jumpTarget = null;
+      _manualPinned = true;
     });
-    _scrollToTarget(idx);
+  }
+
+  void _onSelected(int i) {
+    _manualPinned = false;
+    _jumpTarget = null;
+    widget.onSelected(i);
   }
 
   /// 详情页网格是唯一滚动区，切组后滚到目标所在行。
@@ -745,9 +777,15 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
   @override
   void didUpdateWidget(EpisodeBoard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 只在「当前集真的变化」时才跟随其分组（详见 EpisodeGrid 同名方法注释）：
-    // 无条件重置会被父级 Obx 的 400ms 缓存 ticker 反复触发，把 123 跳集
-    // 刚设好的目标分组冲掉，表现「弹窗消失但选集页没变化」。
+    // 换线路/换数据源后钉住语义失效，恢复跟随播放集。
+    if (oldWidget.episodes != widget.episodes ||
+        oldWidget.currentLine != widget.currentLine) {
+      _manualPinned = false;
+      _jumpTarget = null;
+    }
+    // 手动跳集/定位的目标分组优先于播放集变化：连播或缓存 ticker 引起的
+    // currentIndex 变化不能把用户刚跳到的分组冲掉。
+    if (_manualPinned) return;
     final nextGroup = pageGroupAfterUpdate(
       currentIndex: widget.currentIndex,
       oldCurrentIndex: oldWidget.currentIndex,
@@ -851,10 +889,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
                 groupCount: _groupCount,
                 pageGroup: _pageGroup,
                 total: widget.episodes.length,
-                onPageChanged: (i) => setState(() {
-                  _pageGroup = i;
-                  _jumpTarget = null;
-                }),
+                onPageChanged: _onPageChanged,
                 orderReversed: widget.orderReversed,
                 onToggleOrder: widget.onToggleOrder,
                 columns: columns,
@@ -886,7 +921,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
               cs,
               name: widget.episodes[slice[i]].name,
               selected: slice[i] == widget.currentIndex,
-              onTap: () => widget.onSelected(slice[i]),
+              onTap: () => _onSelected(slice[i]),
               cached: widget.cachedIndices.contains(slice[i]),
               highlighted: slice[i] == _jumpTarget,
             ),
