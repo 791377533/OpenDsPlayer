@@ -80,6 +80,31 @@ abstract class PlayerKernel extends GetxController {
   /// watchdog 共用此信号，宿主层经 firstFrameAt 读取，禁 is/as 具体内核
   DateTime? firstFrameAt;
 
+  /// 切集过桥帧（2026-12-08）：旧集最后一帧，新集首帧纹理就绪前盖住黑底。
+  /// mpv open 新源时纹理会先清黑，duration 又常早于 videoParams 到达——
+  /// 宿主误判纯音频铺封面失败占位就是用户拍到的「黑屏 + 破图」。
+  /// 只在显式切集时由宿主写入，首帧到达即回收，不参与正常播放内存。
+  final Rxn<ui.Image?> frozenFrame = Rxn<ui.Image?>();
+  Timer? _frozenFrameClearTimer;
+
+  /// 写入过桥帧（同一内核只保留一张，旧帧立即释放）
+  void setFrozenFrame(ui.Image frame) {
+    _frozenFrameClearTimer?.cancel();
+    _frozenFrameClearTimer = null;
+    final old = frozenFrame.value;
+    frozenFrame.value = frame;
+    if (old != null && !identical(old, frame)) old.dispose();
+  }
+
+  /// 撤销过桥帧并释放解码内存（新源入口 / 首帧就绪 / 内核销毁共用）
+  void clearFrozenFrame() {
+    _frozenFrameClearTimer?.cancel();
+    _frozenFrameClearTimer = null;
+    final old = frozenFrame.value;
+    frozenFrame.value = null;
+    old?.dispose();
+  }
+
   void notifyFirstFrame() {
     if (firstFrameAt != null) return;
     firstFrameAt = DateTime.now();
@@ -89,6 +114,11 @@ abstract class PlayerKernel extends GetxController {
         start == null
             ? ''
             : 'latency=${firstFrameAt!.difference(start).inMilliseconds}ms');
+    // videoParams 早于纹理真正换帧：留 150ms 过桥再撤，避免刚撤就露黑。
+    _frozenFrameClearTimer?.cancel();
+    _frozenFrameClearTimer = Timer(const Duration(milliseconds: 150), () {
+      if (frozenFrame.value != null) clearFrozenFrame();
+    });
   }
 
   /// 加载数据源（各内核实现）
@@ -317,6 +347,7 @@ abstract class PlayerKernel extends GetxController {
     _rotationResetWorker?.dispose();
     // 内核销毁：清加压状态（此时写速度无意义，播放器即将释放）
     resetLongPressBoostState();
+    clearFrozenFrame();
     super.onClose();
   }
 

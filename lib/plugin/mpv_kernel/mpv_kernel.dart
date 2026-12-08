@@ -22,6 +22,7 @@ import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/log/log_settings.dart';
+import 'package:ds_player/services/player/switch_overlay_policy.dart';
 import 'package:ds_player/services/subtitle/sub_entry.dart';
 import 'package:ds_player/utils/asset_utils.dart' show AssetUtils;
 import 'package:ds_player/utils/path_utils.dart'
@@ -114,6 +115,11 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
   bool _hasVideoParams = false;
   bool _pendingAutoFullScreen = false;
   Timer? _autoFsFallbackTimer;
+
+  /// 纯音频判定保护窗：duration 常早于 videoParams 到达，立即置 true 会让
+  /// 「下一集起播」闪一下封面占位（封面拉不到就是黑屏 + 破图图标）。
+  /// Exo 已有 2s 保护，MPV 同城保护窗 1.2s；videoParams 到达即取消。
+  Timer? _audioTrackProbeTimer;
   String? _mpvUa;
   String? _mpvReferer;
   int _videoW = 0;
@@ -285,6 +291,9 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     // loadExternalSubtitle(null) 与重挂，SUBTITLE-DESIGN §4.5）
     _externalSubTrackIds.clear();
     firstFrameAt = null;
+    clearFrozenFrame();
+    _audioTrackProbeTimer?.cancel();
+    _audioTrackProbeTimer = null;
     danmakuController?.clear();
     PlayDiag.sessionStart(
       dataSource.videoSource,
@@ -469,12 +478,12 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
         final w = params.w ?? 0;
         final h = params.h ?? 0;
         if (w <= 0 || h <= 0) {
-          // 纯音频轨判定：无视频参数且已有时长
-          if (dataStatus.value == DataStatus.loaded && duration.value > 0) {
-            isAudioTrack.value = true;
-          }
+          // 无有效尺寸先不判纯音频：交给 updateDuration 的保护窗计时器，
+          // 视频尺寸迟到时它被取消，切集不再闪封面/黑屏。
           return;
         }
+        _audioTrackProbeTimer?.cancel();
+        _audioTrackProbeTimer = null;
         _hasVideoParams = true;
         _videoW = w;
         _videoH = h;
@@ -717,15 +726,29 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     }
   }
 
-  /// 时长到达（含纯音频兜底判定：duration 先于 videoParams 时在此补判）
+  /// 时长到达（含纯音频兜底判定：duration 先于 videoParams 时延迟补判）。
+  /// 立即置 true 会让新集起播先铺封面（拉不到就是破图 + 黑屏），
+  /// 与 Exo 的迟到尺寸保护对齐：保护窗内 videoParams 到齐即撤销判定。
   void updateDuration(Duration value) {
     duration.value = value.inSeconds;
     durationInMilliseconds = value.inMilliseconds;
-    if (!_hasVideoParams &&
-        dataStatus.value == DataStatus.loaded &&
-        value.inMilliseconds > 0) {
-      isAudioTrack.value = true;
+    if (!shouldScheduleAudioTrackProbe(
+      hasVideoParams: _hasVideoParams,
+      loaded: dataStatus.value == DataStatus.loaded,
+      duration: value,
+    )) {
+      return;
     }
+    _audioTrackProbeTimer?.cancel();
+    _audioTrackProbeTimer = Timer(kAudioTrackProbeDelay, () {
+      if (shouldScheduleAudioTrackProbe(
+        hasVideoParams: _hasVideoParams,
+        loaded: dataStatus.value == DataStatus.loaded,
+        duration: Duration(milliseconds: durationInMilliseconds),
+      )) {
+        isAudioTrack.value = true;
+      }
+    });
   }
 
   // ===== 播放原语 =====
@@ -813,6 +836,8 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
 
   void _teardown() {
     _autoFsFallbackTimer?.cancel();
+    _audioTrackProbeTimer?.cancel();
+    _audioTrackProbeTimer = null;
     _unwireStreams();
     final mpv = _mpv;
     _mpv = null;

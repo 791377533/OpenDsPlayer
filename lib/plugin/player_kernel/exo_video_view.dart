@@ -15,6 +15,7 @@ import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_view_config.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/delayed_show.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/frozen_frame_overlay.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_control_layer.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/subtitle_overlay.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_fullscreen_page.dart';
@@ -394,15 +395,21 @@ class _ExoVideoViewState extends State<ExoVideoView> {
             child: Stack(
               children: [
                 Center(child: video),
-                // 纯音频源（无视频画面）：详情海报铺满播放区盖住黑 texture
+                // 纯音频源（无视频画面）：详情海报铺满播放区盖住黑 texture。
+                // 封面失败给空占位，别让破图图标叠在黑底上（切集观感）。
                 if (widget.coverUrl?.isNotEmpty == true)
                   Obx(
                     () => ctr.isAudioTrack.value
                         ? Positioned.fill(
-                            child: T4Image(widget.coverUrl!),
+                            child: T4Image(
+                              widget.coverUrl!,
+                              placeholder: const SizedBox.shrink(),
+                            ),
                           )
                         : const SizedBox.shrink(),
                   ),
+                // 切集过桥帧：新集首帧就绪前压住黑 texture
+                FrozenFrameOverlay(kernel: ctr),
               ],
             ),
           ),

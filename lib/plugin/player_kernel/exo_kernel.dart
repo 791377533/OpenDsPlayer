@@ -431,6 +431,7 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
     _exoSubsReset();
     // 播放诊断会话（HARMONY-DIAG-DESIGN §4.3）：一次 setDataSource 一会话
     firstFrameAt = null;
+    clearFrozenFrame();
     PlayDiag.sessionStart(
       dataSource.videoSource,
       kernel: 'exo',

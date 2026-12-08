@@ -16,6 +16,7 @@ import 'package:ds_player/plugin/player_kernel/widgets/kernel_progress_bar.dart'
 import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_top_bar.dart';
 import 'package:ds_player/services/subtitle/external_sub_controller.dart';
+import 'package:ds_player/services/player/switch_overlay_policy.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
@@ -722,10 +723,13 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
               );
             }),
           ),
-          // 中央暂停指示（FongMi 同款）：**仅 TV 形态**（遥控暂停后控制栏
+          // 中央暂停指示（FongMi 同款）：**仅真 TV 形态**（遥控暂停后控制栏
           // 自动隐藏，防用户「以为卡住了」；2026-10-02 用户拍板手机不显示
           // ——手机暂停反馈靠底栏暂停钮，且切画质/换源等操作会把状态置
           // paused，控制栏 3s 自动隐藏后此图标会在操作中途冒出来扰人）。
+          // 2026-12-08 收紧：桌面 tvLike 只为键盘焦点策略服务，不该画
+          // 「两竖 + 圆形阴影」大指示器（用户实测切集中间冒出来挡画面），
+          // 桌面暂停反馈由底栏按钮/常驻屏显表达，故改为 isTv 单一门槛。
           // 全屏暂停且控制栏隐藏时显示；控制栏可见时底栏暂停钮已表达状态，
           // 播放中/内嵌/completed 不显示
           Positioned.fill(
@@ -734,10 +738,12 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
                   widget.kernel.playerStatus.value == PlayerStatus.paused;
               final controlsVisible = widget.kernel.showControls.value &&
                   !widget.kernel.controlsLock.value;
-              if (!PlatformUtils.tvLike ||
-                  !_isFsHost ||
-                  !paused ||
-                  controlsVisible) {
+              if (!shouldShowCentralPauseIndicator(
+                isTv: PlatformUtils.isTv,
+                isFullScreenHost: _isFsHost,
+                paused: paused,
+                controlsVisible: controlsVisible,
+              )) {
                 return const SizedBox.shrink();
               }
               return IgnorePointer(

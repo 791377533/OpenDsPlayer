@@ -248,6 +248,9 @@ class _PlayerTabState extends State<PlayerTab> {
                 Audit.log('pref.set',
                     target: '硬件直渲', after: {'v': '$v'});
                 KernelPluginManager.renderDirty = true;
+                // 本项没走 _switchTile：Pref.hwRender 是即时读存储，
+                // 不 setState 要等下一次任意重建才翻钮（用户实测）。
+                setState(() {});
                 SmartDialog.showToast('已${v ? '开启' : '关闭'}硬件直渲，重新进入播放页生效');
               },
             ),

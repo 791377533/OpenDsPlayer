@@ -15,6 +15,7 @@ import 'package:ds_player/plugin/player_kernel/utils/fullscreen.dart'
         showSystemBar,
         snapshotOrientationForFs;
 import 'package:ds_player/plugin/player_kernel/widgets/delayed_show.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/frozen_frame_overlay.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_control_layer.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_fullscreen_page.dart';
 import 'package:ds_player/services/subtitle/external_sub_controller.dart';
@@ -345,13 +346,21 @@ class _MpvVideoViewState extends State<MpvVideoView>
             child: Stack(
               children: [
                 Center(child: video),
-                // 纯音频源：详情海报铺满播放区
+                // 纯音频源：详情海报铺满播放区。封面拉取失败时给空占位——
+                // 破图图标叠在黑底上正是用户拍到的「下一集开头黑屏」观感。
                 if (widget.coverUrl?.isNotEmpty == true)
                   Obx(
                     () => ctr.isAudioTrack.value
-                        ? Positioned.fill(child: T4Image(widget.coverUrl!))
+                        ? Positioned.fill(
+                            child: T4Image(
+                              widget.coverUrl!,
+                              placeholder: const SizedBox.shrink(),
+                            ),
+                          )
                         : const SizedBox.shrink(),
                   ),
+                // 切集过桥帧：新集首帧就绪前压住黑 texture
+                FrozenFrameOverlay(kernel: ctr),
               ],
             ),
           ),

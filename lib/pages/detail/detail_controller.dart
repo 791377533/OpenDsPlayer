@@ -973,6 +973,27 @@ class DetailController extends GetxController {
     );
   }
 
+  /// 切集过桥帧：解析窗口内抓旧集最后一帧，新集首帧纹理就绪前盖住黑底。
+  /// mpv open 新源会先清黑 texture，duration 又常早于 videoParams——此前
+  /// 误判纯音频铺失败封面就是用户拍到的「下一集开头黑屏 + 破图」。
+  /// 代际（seq）/实例/首帧戳三重守卫，保证迟到抓帧绝不覆盖新集画面。
+  Future<void> _freezeFrameForSwitch(int seq) async {
+    final k = player;
+    if (k == null) return;
+    final stamp = k.firstFrameAt;
+    if (stamp == null) return;
+    final frame = await k.captureVideoFrame();
+    if (frame == null) return;
+    if (_closed ||
+        seq != _playSeq ||
+        !identical(player, k) ||
+        !identical(k.firstFrameAt, stamp)) {
+      frame.dispose();
+      return;
+    }
+    k.setFrozenFrame(frame);
+  }
+
   Future<void> playEpisode(
     int line,
     int episode, {
@@ -1024,6 +1045,10 @@ class DetailController extends GetxController {
     final sw = Stopwatch()..start();
     // 新一轮播放使进行中的旧解析编排过期（解析中切换解析器/切集防竞态）
     final seq = ++_playSeq;
+    // 切集过桥帧（2026-12-08）：解析窗口足够抓完旧帧，新集首帧前盖住黑底
+    if (resolveSourceKind(site) == SourceKind.video) {
+      unawaited(_freezeFrameForSwitch(seq));
+    }
     // 控制栏手选解析器（D6）：单跑语义，取用即清（resolve 非 jx 时自然丢弃）
     final manualParserId = _manualParserId;
     _manualParserId = null;

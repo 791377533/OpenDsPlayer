@@ -323,6 +323,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     danmakuController?.clear();
     // 播放诊断会话：一次 setDataSource 一会话
     firstFrameAt = null;
+    clearFrozenFrame();
     PlayDiag.sessionStart(
       dataSource.videoSource,
       kernel: 'ijk',
