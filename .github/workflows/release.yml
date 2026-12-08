@@ -300,12 +300,24 @@ jobs:
           VER: ${{ steps.ver.outputs.ver }}
         run: |
           TAG="v$VER"
-          # Release 正文保持为空：用户明确要求页面不显示任何说明文字。
-          # 既不用 --generate-notes（会把 commit message 贴出来），也不写 notes-file。
+          # 用户要求 Release 正文不显示任何文字。两个 GitHub 行为坑：
+          #  1) gh release create/edit --notes "" 的空串被当成「未提供 notes」，
+          #     于是自动生成 commit message 贴到正文；
+          #  2) REST API 把 body 设成真正空串时，页面仍 fallback 渲染自动 notes。
+          # 正解：body 放一个零宽空格 U+200B（视觉完全空白、但非空串），
+          # 全程 REST API，绝不传 generate_release_notes。
+          EMPTY_BODY=$'\u200b'
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$TAG" pack/dist/* --clobber
-            # 已存在的 Release 若被写入正文（含历史 commit message），清空它
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes ""
+            release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)"
           else
-            gh release create "$TAG" pack/dist/* --title "DsPlayer Open $TAG" --notes ""
+            printf '{"tag_name":"%s","name":"DsPlayer Open %s","body":"%s"}' "$TAG" "$TAG" "$EMPTY_BODY" \
+              | gh api -X POST "repos/$GITHUB_REPOSITORY/releases" --input - --jq .id > /dev/null
+            release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)"
+          fi
+          gh release upload "$TAG" pack/dist/* --clobber
+          printf '{"body":"%s"}' "$EMPTY_BODY" | gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" --input - > /dev/null
+          body_check="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.body // ""')"
+          if [ "$body_check" != "$EMPTY_BODY" ]; then
+            echo "::error::Release 正文非预期内容: $body_check"
+            exit 1
           fi
