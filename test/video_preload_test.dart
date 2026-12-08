@@ -126,6 +126,36 @@ void main() {
     });
   });
 
+  group('isKeyReady 内存缓存（图片序列 m3u8 防卡顿）', () {
+    test('未落盘返回 false 且不缓存 false：之后直写磁盘能立刻读到最新状态', () {
+      final key = VideoPreloadService.cacheKey(
+          'https://example.com/ready-cache-not-cached-false.ts', const {});
+      expect(VideoPreloadService.isKeyReady(key), isFalse);
+      final root = Directory(VideoPreloadService.cacheRoot)
+        ..createSync(recursive: true);
+      File('${root.path}${Platform.pathSeparator}$key.bin')
+          .writeAsBytesSync(List<int>.filled(32, 3));
+      File('${root.path}${Platform.pathSeparator}$key.json')
+          .writeAsStringSync('{"done":true,"bytes":32,"type":"video/mp2t"}');
+      expect(VideoPreloadService.isKeyReady(key), isTrue);
+      VideoPreloadService.removeKey(key);
+    });
+
+    test('缓存 true 后清缓存失效：不会把已删除的分片误判为已缓存', () {
+      final key = VideoPreloadService.cacheKey(
+          'https://example.com/ready-cache-invalidate.ts', const {});
+      final root = Directory(VideoPreloadService.cacheRoot)
+        ..createSync(recursive: true);
+      File('${root.path}${Platform.pathSeparator}$key.bin')
+          .writeAsBytesSync(List<int>.filled(24, 5));
+      File('${root.path}${Platform.pathSeparator}$key.json')
+          .writeAsStringSync('{"done":true,"bytes":24,"type":"video/mp2t"}');
+      expect(VideoPreloadService.isKeyReady(key), isTrue);
+      VideoPreloadService.clearCache();
+      expect(VideoPreloadService.isKeyReady(key), isFalse);
+    });
+  });
+
   group('cancelActive（离开播放页停止预载）', () {
     test('调用后 cancelGeneration 递增，在飞任务据此中止', () {
       final before = VideoPreloadService.cancelGeneration;

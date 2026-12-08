@@ -226,6 +226,27 @@ List<int> episodeSliceIndices(
   return slice;
 }
 
+/// 父组件重建时分页组是否跟随播放集（纯函数，单测锚定）。
+///
+/// 返回 null = 保持当前分组不变；非 null = 新分组。
+/// 关键：只有「当前播放集真的变了」才跟随。父级 Obx 会因 400ms 缓存进度
+/// ticker 每秒重建多次 EpisodeBoard，若每次都用 currentIndex 覆盖 _pageGroup，
+/// 123 跳集刚设好的目标分组会被立刻冲回去（弹窗消失但选集页没变化）。
+/// 剧集列表缩短导致目标组越界时也返回钳制值，避免 episodeSliceIndices 抛错。
+int? pageGroupAfterUpdate({
+  required int currentIndex,
+  required int oldCurrentIndex,
+  required int currentPageGroup,
+  required int groupCount,
+}) {
+  var group = currentIndex != oldCurrentIndex
+      ? currentIndex ~/ kEpisodePageSize
+      : currentPageGroup;
+  if (group >= groupCount) group = groupCount - 1;
+  if (group < 0) group = 0;
+  return group == currentPageGroup ? null : group;
+}
+
 /// 短剧预载「已缓存未播」标记：标准绿底 + 粉红文字/粉红角标，
 /// 底色整块铺满，深/浅主题下都能一眼看到
 const _cachedGreen = Color(0xFF4CAF50);
@@ -498,8 +519,18 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   @override
   void didUpdateWidget(EpisodeGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 当前集变化时自动定位到所在分组；跳集高亮仅在本次手动定位期间保留
-    _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    // 只在「当前集真的变化」时才跟随其分组。此前无条件重置 _pageGroup，
+    // 而父级 Obx 会因 400ms 缓存进度 ticker 频繁重建本组件 —— 手动 123
+    // 跳集刚 setState 设好的目标分组会被下一次父级重建立刻冲回去，
+    // 表现「弹窗消失但选集页没变化」（2026-12-08 详情页实测）。
+    // 跳集高亮同样只在播放集变化时清除。
+    final nextGroup = pageGroupAfterUpdate(
+      currentIndex: widget.currentIndex,
+      oldCurrentIndex: oldWidget.currentIndex,
+      currentPageGroup: _pageGroup,
+      groupCount: _groupCount,
+    );
+    if (nextGroup != null) _pageGroup = nextGroup;
     if (widget.currentIndex != oldWidget.currentIndex) _jumpTarget = null;
   }
 
@@ -714,7 +745,16 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
   @override
   void didUpdateWidget(EpisodeBoard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    // 只在「当前集真的变化」时才跟随其分组（详见 EpisodeGrid 同名方法注释）：
+    // 无条件重置会被父级 Obx 的 400ms 缓存 ticker 反复触发，把 123 跳集
+    // 刚设好的目标分组冲掉，表现「弹窗消失但选集页没变化」。
+    final nextGroup = pageGroupAfterUpdate(
+      currentIndex: widget.currentIndex,
+      oldCurrentIndex: oldWidget.currentIndex,
+      currentPageGroup: _pageGroup,
+      groupCount: _groupCount,
+    );
+    if (nextGroup != null) _pageGroup = nextGroup;
     if (widget.currentIndex != oldWidget.currentIndex) _jumpTarget = null;
   }
 

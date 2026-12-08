@@ -43,6 +43,34 @@ abstract final class VideoPreloadService {
   static final Map<String, List<_SegmentInfo>> _segmentsByPlaylist =
       <String, List<_SegmentInfo>>{};
 
+  /// 「已落盘完成」判定的内存缓存。图片序列 m3u8 单集可上千个分片，进度
+  /// ticker 每 400ms 调 cachedFraction() 遍历所有分片；若每片都做 existsSync
+  /// +lengthSync+读 meta+JSON 解析（2 次 stat + 1 次读 + 1 次解析），主
+  /// isolate 会被同步 IO 拖死——表现「超分选禁用/效率仍卡」（2026-12-08 实测，
+  /// 1.27 同插件不卡）。所有缓存文件写/删都经由本服务，写盘时置 true、
+  /// 删除时移除，故内存态即权威；进程重启自然清零并回盘重建。
+  static final Map<String, bool> _readyMem = <String, bool>{};
+
+  /// meta JSON 的内存缓存（同上，避免每个分片每次都读盘 + JSON 解析）。
+  static final Map<String, Map<String, dynamic>?> _metaMem =
+      <String, Map<String, dynamic>?>{};
+
+  /// 缓存目录字节账本：只在首次访问回盘统计一次，之后由写/删增量维护。
+  /// 避免 _evict 每落一个分片就 listSync 整个目录 + 逐文件 stat/sort。
+  static int _cacheBytesLedger = 0;
+  static bool _cacheBytesLedgerReady = false;
+  static int get _cacheBytesTracked {
+    if (!_cacheBytesLedgerReady) {
+      _cacheBytesLedger = cacheSizeBytes();
+      _cacheBytesLedgerReady = true;
+    }
+    return _cacheBytesLedger;
+  }
+
+  /// 上次真正扫描目录做淘汰的时间。预算未超直接跳过；超了也至少间隔 2s
+  /// 再扫一次，留给账本追赶的时间，避免高频 listSync。
+  static DateTime _lastEvictAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   /// 缓存代际：每次 clearCache()/淘汰实际删文件时递增。
   /// DetailController 据此感知「磁盘字节已不在」，清掉内存里的 _prefetched/
   /// cachedEpisodes 标记并重新触发预载队列——否则清缓存/淘汰后队列误以为
@@ -298,13 +326,19 @@ abstract final class VideoPreloadService {
 
   static Map<String, dynamic>? _readMeta(String key) {
     if (!_keyRe.hasMatch(key)) return null;
+    // 只缓存「读到过的」meta：null 不缓存，兼容直写磁盘的测试与外部改动。
+    final cached = _metaMem[key];
+    if (cached != null) return cached;
+    Map<String, dynamic>? result;
     final f = _file('$key.json');
-    if (!f.existsSync()) return null;
-    try {
-      final v = JsonUtils.parseStrict(f.readAsStringSync());
-      if (v is Map) return v.cast<String, dynamic>();
-    } catch (_) {}
-    return null;
+    if (f.existsSync()) {
+      try {
+        final v = JsonUtils.parseStrict(f.readAsStringSync());
+        if (v is Map) result = v.cast<String, dynamic>();
+      } catch (_) {}
+    }
+    if (result != null) _metaMem[key] = result;
+    return result;
   }
 
   static List<_SegmentInfo> _decodeSegments(Object? raw) {
@@ -350,6 +384,15 @@ abstract final class VideoPreloadService {
     };
     if (variant != null) meta['variant'] = variant;
     _file('$key.json').writeAsStringSync(JsonUtils.encode(meta));
+    // 清单内容/变体可能变化：失效该 key 的改写缓存（端口后缀保留匹配）。
+    _playlistWire.removeWhere((k, _) => k.startsWith('$key@'));
+    _metaMem[key] = meta;
+    // 清单 done 状态变化（下载中 false → 完成 true）即时同步 ready 判定。
+    if (done) {
+      _readyMem[key] = true;
+    } else {
+      _readyMem.remove(key);
+    }
   }
 
   /// 解析 m3u8 分片与 EXTINF 时长（未标注的按 10 秒兜底）。
@@ -395,16 +438,15 @@ abstract final class VideoPreloadService {
 
   static bool isKeyReady(String key) {
     if (!_keyRe.hasMatch(key)) return false;
+    // 只缓存 true：下载中/未落盘的分片每 400ms 都会被 ticker 再问一次，
+    // 若连 false 也缓存，直写磁盘的测试与外部改动就拿不到最新状态。
+    if (_readyMem[key] == true) return true;
     final f = _file('$key.bin');
     if (!f.existsSync() || f.lengthSync() <= 0) return false;
-    final meta = _file('$key.json');
-    if (!meta.existsSync()) return false;
-    try {
-      final m = JsonUtils.parseStrict(meta.readAsStringSync());
-      return m is Map && m['done'] == true;
-    } catch (_) {
-      return false;
-    }
+    final meta = _readMeta(key);
+    final ready = meta != null && meta['done'] == true;
+    if (ready) _readyMem[key] = true;
+    return ready;
   }
 
   /// 已缓存字节数（只计 .bin，元信息忽略）。
@@ -438,6 +480,13 @@ abstract final class VideoPreloadService {
     }
     _progress.clear();
     _segmentsByPlaylist.clear();
+    _readyMem.clear();
+    _metaMem.clear();
+    _playlistWire.clear();
+    _encodedHeaders.clear();
+    // 账本清零并标为已初始化：全目录刚被清空，无需再回盘统计。
+    _cacheBytesLedger = 0;
+    _cacheBytesLedgerReady = true;
     if (freed > 0) {
       cacheGeneration++;
       _notifyCacheChanged();
@@ -496,6 +545,13 @@ abstract final class VideoPreloadService {
       }
     }
     _progress.remove(key);
+    _readyMem.remove(key);
+    _metaMem.remove(key);
+    _segmentsByPlaylist.remove(key);
+    if (_cacheBytesLedgerReady && freed > 0) {
+      _cacheBytesLedger = _cacheBytesLedger - freed;
+      if (_cacheBytesLedger < 0) _cacheBytesLedger = 0;
+    }
     return freed;
   }
 
@@ -517,6 +573,17 @@ abstract final class VideoPreloadService {
     }
   }
 
+  /// 改写后的 m3u8 清单字节缓存，键 = `缓存key@端口`。清单内容在同一进程内
+  /// 不变（变了会走 clearCache/代际递增），端口变化靠键隔离。避免每个分片
+  /// 请求都重新逐行 base64 编码整份清单。
+  static final Map<String, List<int>> _playlistWire =
+      <String, List<int>>{};
+
+  /// 请求头 base64 的内存缓存：同一个 key 是「URL+头」的 sha1，头相同则
+  /// 编码结果相同。图片序列 m3u8 每集上千分片共享同一组头，逐片 base64
+  /// 编码 headers 是纯浪费；用 key 复用，key 本身已含头的内容哈希。
+  static final Map<String, String> _encodedHeaders = <String, String>{};
+
   /// 播放器可消费的代理 URL：源地址与请求头随 query 携带（代理端注入）。
   static Future<String> playableUrl(
     String url,
@@ -525,7 +592,11 @@ abstract final class VideoPreloadService {
     final port = await ensurePort();
     final key = cacheKey(url, headers);
     final u = base64Url.encode(utf8.encode(url));
-    final h = base64Url.encode(utf8.encode(JsonUtils.encode(headers)));
+    var h = _encodedHeaders[key];
+    if (h == null) {
+      h = base64Url.encode(utf8.encode(JsonUtils.encode(headers)));
+      _encodedHeaders[key] = h;
+    }
     return 'http://127.0.0.1:$port/vp/$key?u=$u&h=$h';
   }
 
@@ -735,14 +806,16 @@ abstract final class VideoPreloadService {
       final target = _file('$key.bin');
       if (target.existsSync()) target.deleteSync();
       part.renameSync(target.path);
-      _file('$key.json').writeAsStringSync(JsonUtils.encode(<String, dynamic>{
+      _writeMeta(key, <String, dynamic>{
         'done': true,
         'bytes': total,
         'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
-      }));
+      });
       // 落盘完成：进度置满（isReady 也会返回 1.0，双保险）
       _progress[key] = _DownloadProgress(total, total);
-      _evict(protectedKey: key);
+      // 账本增量：不等下一次回盘统计就知道总量，避免每片 listSync 全目录。
+      _cacheBytesLedger = _cacheBytesTracked + total;
+      _evictThrottled(protectedKey: key);
       return true;
     } catch (_) {
       try {
@@ -752,6 +825,28 @@ abstract final class VideoPreloadService {
       _progress.remove(key);
       return false;
     }
+  }
+
+  /// 统一写 meta 文件：磁盘 + 内存缓存一次落，避免判定与文件内容不一致。
+  static void _writeMeta(String key, Map<String, dynamic> meta) {
+    _file('$key.json').writeAsStringSync(JsonUtils.encode(meta));
+    _metaMem[key] = meta;
+    if (meta['done'] == true) {
+      _readyMem[key] = true;
+    } else {
+      _readyMem.remove(key);
+    }
+  }
+
+  /// 淘汰节流：预算未超（按内存账本判断）直接跳过全目录扫描；超预算时
+  /// 也至少间隔 2s 再扫一次。分片上千时逐片 listSync+stat+sort 会占满
+  /// 主 isolate，是「禁用超分仍卡」的第二个来源。
+  static void _evictThrottled({String? protectedKey}) {
+    if (_cacheBytesTracked <= _totalBudgetBytes) return;
+    final now = DateTime.now();
+    if (now.difference(_lastEvictAt).inMilliseconds < 2000) return;
+    _lastEvictAt = now;
+    _evict(protectedKey: protectedKey);
   }
 
   /// 总量超过本轮总预算时按最旧优先淘汰（LRU）。
@@ -775,14 +870,22 @@ abstract final class VideoPreloadService {
     for (final f in files) {
       if (total <= _totalBudgetBytes) break;
       if (protectedPath != null && f.path == protectedPath) continue;
-      total -= f.lengthSync();
+      final key = f.uri.pathSegments.last.replaceFirst(RegExp(r'\.bin$'), '');
+      final freed = f.lengthSync();
       _removeSidecars(f);
       try {
         f.deleteSync();
+        total -= freed;
         evicted = true;
-        _progress.remove(f.uri.pathSegments.last.replaceFirst(RegExp(r'\.bin$'), ''));
+        _progress.remove(key);
+        _readyMem.remove(key);
+        _metaMem.remove(key);
+        _segmentsByPlaylist.remove(key);
       } catch (_) {}
     }
+    // 回盘统计校正账本（目录可能被外部改动/淘汰已删文件）
+    _cacheBytesLedger = total;
+    _cacheBytesLedgerReady = true;
     // 淘汰删了文件 → 代际+1，让 UI/队列同步清掉这些集的绿标并续跑预载。
     if (evicted) {
       cacheGeneration++;
@@ -846,15 +949,14 @@ abstract final class VideoPreloadService {
   }
 
   static String _metaType(String key) {
-    final meta = _file('$key.json');
-    if (!meta.existsSync()) return 'video/mp4';
-    try {
-      final m = JsonUtils.parseStrict(meta.readAsStringSync());
-      if (m is Map) {
-        final t = (m['type'] ?? '').toString();
-        if (t.isNotEmpty) return t;
-      }
-    } catch (_) {}
+    // 走内存缓存的 _readMeta：分片每请求一次就读盘+解析一次 JSON 同样是
+    // 图片序列卡顿来源之一；playlist 的 meta 由 _writeMeta/_writePlaylistMeta
+    // 写入时已同步进缓存。
+    final m = _readMeta(key);
+    if (m != null) {
+      final t = (m['type'] ?? '').toString();
+      if (t.isNotEmpty) return t;
+    }
     return 'video/mp4';
   }
 
@@ -868,33 +970,42 @@ abstract final class VideoPreloadService {
     Map<String, String> headers,
     Map<String, dynamic> meta,
   ) async {
-    String text;
-    try {
-      text = _file('$key.bin').readAsStringSync();
-    } catch (_) {
-      _text(req, 502, 'playlist cache missing');
-      return;
-    }
-    final base = Uri.tryParse(url)?.resolve('.') ?? Uri.parse(url);
-    final variant = meta['variant']?.toString();
-    final buf = StringBuffer();
-    var rewritten = false;
-    for (final line in text.split('\n')) {
-      final raw = line.trimRight();
-      if (raw.isEmpty || raw.startsWith('#')) {
-        buf.writeln(raw);
-        continue;
+    // 改写结果按 (key, 端口) 缓存：端口每次启动变化，同一进程内同一清单
+    // 只需改写一次。图片序列清单可达上千行，逐行 await playableUrl +
+    // 每次读 .bin 都是主 isolate 同步开销（禁用超分仍卡的主因之一）。
+    final port = await ensurePort();
+    final cacheKeyName = '$key@$port';
+    var bytes = _playlistWire[cacheKeyName];
+    if (bytes == null) {
+      String text;
+      try {
+        text = _file('$key.bin').readAsStringSync();
+      } catch (_) {
+        _text(req, 502, 'playlist cache missing');
+        return;
       }
-      // 主清单只缓存第一条变体，其余原样留给播放器自行回源。
-      if (variant != null && rewritten) {
-        buf.writeln(raw);
-        continue;
+      final base = Uri.tryParse(url)?.resolve('.') ?? Uri.parse(url);
+      final variant = meta['variant']?.toString();
+      final buf = StringBuffer();
+      var rewritten = false;
+      for (final line in text.split('\n')) {
+        final raw = line.trimRight();
+        if (raw.isEmpty || raw.startsWith('#')) {
+          buf.writeln(raw);
+          continue;
+        }
+        // 主清单只缓存第一条变体，其余原样留给播放器自行回源。
+        if (variant != null && rewritten) {
+          buf.writeln(raw);
+          continue;
+        }
+        final target = variant ?? base.resolve(raw.trim()).toString();
+        buf.writeln(await playableUrl(target, headers));
+        rewritten = true;
       }
-      final target = variant ?? base.resolve(raw.trim()).toString();
-      buf.writeln(await playableUrl(target, headers));
-      rewritten = true;
+      bytes = utf8.encode(buf.toString());
+      _playlistWire[cacheKeyName] = bytes;
     }
-    final bytes = utf8.encode(buf.toString());
     final res = req.response..statusCode = 200;
     res.headers.set(HttpHeaders.contentTypeHeader, _metaType(key));
     res.headers.set(HttpHeaders.contentLengthHeader, '${bytes.length}');
@@ -1017,12 +1128,13 @@ abstract final class VideoPreloadService {
           final target = _file('$key.bin');
           if (target.existsSync()) target.deleteSync();
           part.renameSync(target.path);
-          _file('$key.json').writeAsStringSync(JsonUtils.encode(<String, dynamic>{
+          _writeMeta(key, <String, dynamic>{
             'done': true,
             'bytes': total,
             'type': resp.headers.value(HttpHeaders.contentTypeHeader) ?? '',
-          }));
-          _evict(protectedKey: key);
+          });
+          _cacheBytesLedger = _cacheBytesTracked + total;
+          _evictThrottled(protectedKey: key);
         } else if (part.existsSync()) {
           part.deleteSync();
         }
