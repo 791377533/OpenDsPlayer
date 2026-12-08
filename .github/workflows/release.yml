@@ -63,9 +63,16 @@ jobs:
             echo "::error::版本号解析失败（展示版本 / pubspec 基版本 / build）"
             exit 1
           fi
-          # 展示版本允许 4 段（1.0.2.001 = base 1.0.2 + 补丁位），
+          # 展示版本允许三种：① 与 base 一致 ② base.NNN 补丁位
+          # ③ base-<日期时间> 戳（1.0.2-202612080901，2026-12-08 起新格式）。
           # 其余情况必须与 pubspec 基版本一致。
-          if [ "$ver" != "$base" ] && [ "${ver%.*}" != "$base" ]; then
+          ver_ok=0
+          [ "$ver" = "$base" ] && ver_ok=1
+          [ "${ver%.*}" = "$base" ] && ver_ok=1
+          if [[ "$ver" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-[0-9]+$ ]]; then
+            [ "${BASH_REMATCH[1]}" = "$base" ] && ver_ok=1
+          fi
+          if [ "$ver_ok" -eq 0 ]; then
             echo "::error::展示版本（$ver）与 pubspec 基版本（$base）不一致"
             exit 1
           fi

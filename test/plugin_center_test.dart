@@ -107,6 +107,27 @@ void main() {
       expect(PluginCenter.compareVersions('a.b', '0.0'), 0);
       expect(PluginCenter.compareVersions('1.x', '1.1'), -1);
     });
+
+    test('日期时间戳版本（1.0.2-YYYYMMDDHHMM）归一为第 4 段', () {
+      // 新格式必须比旧点分补丁位新，否则老用户永远收不到应用内更新提示
+      expect(
+          PluginCenter.compareVersions('1.0.2-202612080901', '1.0.2.013'), 1);
+      expect(
+          PluginCenter.compareVersions('1.0.2.013', '1.0.2-202612080901'), -1);
+      // 同格式按时间戳先后比较
+      expect(
+          PluginCenter.compareVersions(
+              '1.0.2-202612090000', '1.0.2-202612080901'),
+          1);
+      expect(
+          PluginCenter.compareVersions(
+              '1.0.2-202612080901', '1.0.2-202612080901'),
+          0);
+      // 基版本变化优先于时间戳
+      expect(
+          PluginCenter.compareVersions('1.0.3-202612080901', '1.0.2-202612312359'),
+          1);
+    });
   });
 
   group('PluginMeta.abis 与 soEntryOf（MARKET-ABI-ADAPT-DESIGN §五）', () {

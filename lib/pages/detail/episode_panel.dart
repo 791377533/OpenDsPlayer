@@ -57,10 +57,55 @@ class EpisodeGrid extends StatefulWidget {
 /// 选集分页大小（弹层/详情两形态共用，P3-3 上提）
 const int kEpisodePageSize = 50;
 
+/// 把「123 跳集」输入的集数（1-based 显示值）解析为 0-based 索引。
+/// 空/非数字/超出 1..total 一律判非法返回 null（纯函数，单测锚定）。
+int? parseEpisodeJumpInput(String raw, int total) {
+  final n = int.tryParse(raw.trim());
+  if (n == null || n < 1 || n > total) return null;
+  return n - 1;
+}
+
+/// 「123」跳集弹窗：输入集数后返回 0-based 索引，取消/非法返回 null。
+/// fork getx 无通用 dialog，走 showDialog + Navigator.pop。
+Future<int?> showEpisodeJumpDialog(BuildContext context, int total) {
+  final ctrl = TextEditingController();
+  void submit() {
+    final idx = parseEpisodeJumpInput(ctrl.text, total);
+    if (idx != null) Navigator.of(context, rootNavigator: true).pop(idx);
+  }
+
+  return showDialog<int>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('跳转到集数'),
+      content: TextField(
+        controller: ctrl,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => submit(),
+        decoration: InputDecoration(
+          hintText: '输入 1-$total 之间的集数',
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: submit, child: const Text('定位')),
+      ],
+    ),
+  );
+  // 勿 dispose ctrl：showDialog future 在 pop 即完成（不等退出动画），
+  // 动画期 TextField 仍持引用，拆树 removeListener 撞 disposed 断言（同浏览器页）
+}
+
 /// 选集工具行（弹层 EpisodeGrid / 详情 EpisodeBoard 两形态共用，P3-3 上提）：
-/// 分页 chips + 正/倒序 + 布局设置入口。差异由参数注入——弹层 chips 高 32、
-/// 按钮默认规格；详情 chips 高 28、按钮 zero-padding 紧凑规格（紧凑态还原
-/// Board 原视觉，非紧凑态还原 Grid 原视觉）。
+/// 分页 chips + 定位当前集 + 123 跳集 + 正/倒序 + 布局设置入口。差异由参数
+/// 注入——弹层 chips 高 32、按钮默认规格；详情 chips 高 28、按钮 zero-padding
+/// 紧凑规格（紧凑态还原 Board 原视觉，非紧凑态还原 Grid 原视觉）。
 Widget episodeToolbar(
   BuildContext context, {
   required int groupCount,
@@ -72,6 +117,8 @@ Widget episodeToolbar(
   required int columns,
   required double chipsHeight,
   bool compactButtons = false,
+  VoidCallback? onLocateCurrent,
+  ValueChanged<int>? onJumpToEpisode,
 }) {
   final groups = List<int>.generate(groupCount, (i) => i);
   final btnPadding = compactButtons ? EdgeInsets.zero : null;
@@ -101,6 +148,33 @@ Widget episodeToolbar(
         )
       else
         const Spacer(),
+      // 定位当前集 / 123 跳集（红色文字按钮，2026-12-08 用户需求）
+      // 放在 chips 之后、排序之前；紧凑态（详情页）沿用零 padding 规格
+      if (onLocateCurrent != null)
+        TextButton(
+          onPressed: onLocateCurrent,
+          style: TextButton.styleFrom(
+            foregroundColor: AppColors.danger,
+            padding: btnPadding,
+            minimumSize: btnConstraints == null ? null : const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text('定位当前', style: TextStyle(fontSize: 12)),
+        ),
+      if (onJumpToEpisode != null)
+        TextButton(
+          onPressed: () async {
+            final idx = await showEpisodeJumpDialog(context, total);
+            if (idx != null) onJumpToEpisode(idx);
+          },
+          style: TextButton.styleFrom(
+            foregroundColor: AppColors.danger,
+            padding: btnPadding,
+            minimumSize: btnConstraints == null ? null : const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text('123', style: TextStyle(fontSize: 12)),
+        ),
       IconButton(
         tooltip: orderReversed ? '切回正序显示' : '切为倒序显示',
         padding: btnPadding,
@@ -158,6 +232,7 @@ Widget buildEpisodeTile(
   required VoidCallback onTap,
   bool autofocus = false,
   bool cached = false,
+  bool highlighted = false,
 }) {
   // 已缓存未播：标准绿整块底色 + 粉红字 + 右上角粉红点，与「已播/选中」蓝主色区分；
   // 选中态仍优先用主色，避免当前集与待播缓存混淆。
@@ -181,6 +256,18 @@ Widget buildEpisodeTile(
         child: Stack(
           alignment: Alignment.center,
           children: [
+            // 定位/跳转目标：主色描边高亮，与「当前播放」填充态区分
+            if (highlighted && !selected)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      border: Border.all(color: cs.primary, width: 2),
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                  ),
+                ),
+              ),
             Center(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -376,13 +463,36 @@ class _EpisodeLayoutSheetState extends State<_EpisodeLayoutSheet> {
 class _EpisodeGridState extends State<EpisodeGrid> {
   int _pageGroup = 0;
 
+  /// 定位/跳转的目标集索引（0-based）；高亮描边，翻页或切集后清除
+  int? _jumpTarget;
+
   int get _groupCount => (widget.episodes.length / kEpisodePageSize).ceil();
+
+  /// 定位到当前播放集（所在分组 + 高亮）；预览非播放线路时 currentIndex=-1 忽略
+  void _locateCurrent() {
+    final idx = widget.currentIndex;
+    if (idx < 0 || idx >= widget.episodes.length) return;
+    setState(() {
+      _pageGroup = idx ~/ kEpisodePageSize;
+      _jumpTarget = idx;
+    });
+  }
+
+  /// 123 跳集：定位到输入集所在分组并高亮
+  void _jumpToEpisode(int idx) {
+    if (idx < 0 || idx >= widget.episodes.length) return;
+    setState(() {
+      _pageGroup = idx ~/ kEpisodePageSize;
+      _jumpTarget = idx;
+    });
+  }
 
   @override
   void didUpdateWidget(EpisodeGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 当前集变化时自动定位到所在分组
+    // 当前集变化时自动定位到所在分组；跳集高亮仅在本次手动定位期间保留
     _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    if (widget.currentIndex != oldWidget.currentIndex) _jumpTarget = null;
   }
 
   @override
@@ -452,11 +562,16 @@ class _EpisodeGridState extends State<EpisodeGrid> {
           groupCount: _groupCount,
           pageGroup: _pageGroup,
           total: widget.episodes.length,
-          onPageChanged: (i) => setState(() => _pageGroup = i),
+          onPageChanged: (i) => setState(() {
+            _pageGroup = i;
+            _jumpTarget = null;
+          }),
           orderReversed: widget.orderReversed,
           onToggleOrder: widget.onToggleOrder,
           columns: columns,
           chipsHeight: 32,
+          onLocateCurrent: _locateCurrent,
+          onJumpToEpisode: _jumpToEpisode,
         ),
         const SizedBox(height: 6),
         // 选集网格（按钮高度由布局弹窗滑块控制，按实际宽度换算宽高比）
@@ -479,6 +594,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
             selected: slice[i] == widget.currentIndex,
             onTap: () => widget.onSelected(slice[i]),
             cached: widget.cachedIndices.contains(slice[i]),
+            highlighted: slice[i] == _jumpTarget,
             // 横屏详情进页焦点落选集首格（评估拍板：消除「第一下方向键
             // 盲走」）；数据到达首格 mount 时触发，element 复用不重复抢
             autofocus: i == 0 && isLandscapeUiForm,
@@ -528,15 +644,65 @@ class EpisodeBoard extends StatefulWidget {
 class _EpisodeBoardState extends State<EpisodeBoard> {
   int _pageGroup = 0;
 
+  /// 定位/跳转目标集索引（0-based），描边高亮，翻页/切集后清除
+  int? _jumpTarget;
+
   /// 有线路就显示线路行（单线路也显示名字，用户可感知当前线路来源）
   bool get _hasMultiLines => widget.lines != null && widget.lines!.isNotEmpty;
 
   int get _groupCount => (widget.episodes.length / kEpisodePageSize).ceil();
 
+  /// 定位到当前播放集（所在分组 + 高亮）；预览非播放线路 currentIndex=-1 忽略
+  void _locateCurrent() {
+    final idx = widget.currentIndex;
+    if (idx < 0 || idx >= widget.episodes.length) return;
+    setState(() {
+      _pageGroup = idx ~/ kEpisodePageSize;
+      _jumpTarget = idx;
+    });
+    _scrollToTarget(idx);
+  }
+
+  /// 123 跳集：定位到输入集所在分组并高亮
+  void _jumpToEpisode(int idx) {
+    if (idx < 0 || idx >= widget.episodes.length) return;
+    setState(() {
+      _pageGroup = idx ~/ kEpisodePageSize;
+      _jumpTarget = idx;
+    });
+    _scrollToTarget(idx);
+  }
+
+  /// 详情页网格是唯一滚动区，切组后滚到目标所在行
+  void _scrollToTarget(int idx) {
+    final ctrl = _gridController;
+    if (!ctrl.hasClients) return;
+    final slice = episodeSliceIndices(
+      widget.episodes.length,
+      _pageGroup,
+      kEpisodePageSize,
+      widget.orderReversed,
+    );
+    final pos = slice.indexOf(idx);
+    if (pos < 0) return;
+    final columns = EpisodeLayoutController.to.columns.value
+        .clamp(1, isLandscapeUiForm ? 12 : 6);
+    final row = pos ~/ columns;
+    final tileH = EpisodeLayoutController.to.tileHeight.value + 4;
+    ctrl.animateTo(
+      (row * tileH).clamp(0.0, ctrl.position.maxScrollExtent),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  final ScrollController _gridController = ScrollController();
+
   @override
   void didUpdateWidget(EpisodeBoard oldWidget) {
     super.didUpdateWidget(oldWidget);
     _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    if (widget.currentIndex != oldWidget.currentIndex) _jumpTarget = null;
   }
 
   @override
@@ -551,6 +717,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
   @override
   void dispose() {
     UiActions.unbindOwner('episode_board');
+    _gridController.dispose();
     super.dispose();
   }
 
@@ -631,12 +798,17 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
                 groupCount: _groupCount,
                 pageGroup: _pageGroup,
                 total: widget.episodes.length,
-                onPageChanged: (i) => setState(() => _pageGroup = i),
+                onPageChanged: (i) => setState(() {
+                  _pageGroup = i;
+                  _jumpTarget = null;
+                }),
                 orderReversed: widget.orderReversed,
                 onToggleOrder: widget.onToggleOrder,
                 columns: columns,
                 chipsHeight: 28,
                 compactButtons: true,
+                onLocateCurrent: _locateCurrent,
+                onJumpToEpisode: _jumpToEpisode,
               ),
             ],
           ),
@@ -647,6 +819,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
             final cellW =
                 (cons.maxWidth - 24 - 4 * (columns - 1)) / columns;
             return GridView.builder(
+            controller: _gridController,
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
@@ -662,6 +835,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
               selected: slice[i] == widget.currentIndex,
               onTap: () => widget.onSelected(slice[i]),
               cached: widget.cachedIndices.contains(slice[i]),
+              highlighted: slice[i] == _jumpTarget,
             ),
           );
           }),

@@ -562,9 +562,21 @@ abstract final class PluginCenter {
 
   /// 语义化版本比较（'1.2.10' vs '1.2.9'）：数字段逐段比较，缺段/非数字按 0。
   /// 返回 -1/0/1（a<b / a==b / a>b）。并存识别的「APK 有更新」判定用。
+  ///
+  /// 支持两种展示版本：点分四段（1.0.2.013）与日期时间戳（1.0.2-202612080901，
+  /// 2026-12-08 起）。后者把 `-<14位数字>` 归一为第 4 段，否则 int.tryParse
+  /// 会把 `2-202612080901` 判为 0，导致新版本永远比较不出「有更新」。
   static int compareVersions(String a, String b) {
-    List<int> segs(String v) =>
-        v.split('.').map((s) => int.tryParse(s.trim()) ?? 0).toList();
+    List<int> segs(String v) {
+      final normalized = RegExp(r'-(\d+)$').firstMatch(v) != null
+          ? v.replaceFirstMapped(RegExp(r'-(\d+)$'),
+              (m) => '.${m.group(1)}')
+          : v;
+      return normalized
+          .split('.')
+          .map((s) => int.tryParse(s.trim()) ?? 0)
+          .toList();
+    }
     final sa = segs(a);
     final sb = segs(b);
     final n = sa.length > sb.length ? sa.length : sb.length;
