@@ -642,6 +642,11 @@ abstract final class Pref {
     return type ?? SuperResolutionType.quality;
   }
 
+  /// 播放器内选档/设置页切换统一落盘（2026-12-09：此前播放器底栏选超分
+  /// 只写内核 Rx 不写偏好，退出重进被 getter 缺省 quality 覆盖=选择不记忆）。
+  static set superResolutionType(SuperResolutionType v) =>
+      _setting.put(SettingBoxKey.superResolutionType, v.index);
+
   static double get bufferSec =>
       _setting.get(SettingBoxKey.bufferSec, defaultValue: 16.0);
 

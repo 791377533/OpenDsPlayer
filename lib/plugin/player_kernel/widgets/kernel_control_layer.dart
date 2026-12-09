@@ -22,7 +22,7 @@ import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:ds_player/utils/tv_keys.dart';
 import 'package:flutter/services.dart'
-    show KeyDownEvent, KeyRepeatEvent, KeyUpEvent;
+    show KeyDownEvent, KeyRepeatEvent, KeyUpEvent, LogicalKeyboardKey;
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -432,6 +432,11 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
       return .handled;
     }
     if (TvKeys.isPlayPause(key)) {
+      // 空格键（桌面）若焦点正落在控制栏按钮上，让按钮自己处理空格激活，
+      // 避免「播放暂停 + 按钮动作」双触发；媒体播放键不受此限。
+      if (key == LogicalKeyboardKey.space && visible && _focusInSubtree) {
+        return .ignored;
+      }
       if (isDown) k.replayOrToggle();
       return .handled;
     }

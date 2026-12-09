@@ -4,6 +4,7 @@ import 'package:ds_player/plugin/player_kernel/gesture/gesture_indicator.dart';
 import 'package:ds_player/plugin/player_kernel/gesture/seek_indicator.dart';
 import 'package:ds_player/plugin/player_kernel/gesture/touch_gesture_math.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
+import 'package:ds_player/services/player/single_tap_policy.dart';
 import 'package:ds_player/utils/duration_utils.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
@@ -317,13 +318,27 @@ class _TouchGestureLayerState extends State<TouchGestureLayer> {
 
   // ---------- tap / 双击 / 长按 ----------
 
-  void _handleTap() {
-    // 锁定时 tap 也翻转 showControls：控制层主体被锁定分支挡住仅剩解锁钮，
-    // 不放开的话锁定后无法解锁（原视图语义）。
+  void _handleTap(TapUpDetails d) {
+    final ctr = widget.ctr;
+    // 2026-12-09 用户诉求：双击播放暂停改成单击。按落点分区——
+    // 中间 1/2 单击=播放暂停，两侧 1/4 单击=显示/隐藏控制栏（保留唤出能力）。
+    // 锁定时一律只翻转控制栏露出解锁钮，不播放暂停。
+    // 注：Flutter 双击成立时不会触发 onTap（DoubleTapRecognizer 抢占竞技场），
+    // 故双击中间仍走 onDoubleTap→播放暂停，不会与单击重复切换。
+    final action = singleTapActionOf(
+      dx: d.localPosition.dx,
+      width: _size.width,
+      locked: ctr.controlsLock.value,
+    );
+    if (action == SingleTapAction.togglePlay &&
+        !ctr.isLive &&
+        _size.width > 0) {
+      unawaited(ctr.replayOrToggle());
+      return;
+    }
     // 刷剧模式（pinControls）：控制栏常显，tap 只负责「唤出」不负责隐藏
     // ——隐藏的唯一出口是 chrome 上的收起按钮（红果式，2026-10-18 用户要求）
-    widget.ctr.controls =
-        widget.ctr.pinControls ? true : !widget.ctr.showControls.value;
+    ctr.controls = ctr.pinControls ? true : !ctr.showControls.value;
   }
 
   void _onDoubleTapDown(Offset local) {
@@ -347,7 +362,7 @@ class _TouchGestureLayerState extends State<TouchGestureLayer> {
           children: [
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: _handleTap,
+              onTapUp: _handleTap,
               onDoubleTapDown: (d) => _onDoubleTapDown(d.localPosition),
               onDoubleTap: () {},
               onLongPressStart: (_) => widget.ctr.setLongPressStatus(true),

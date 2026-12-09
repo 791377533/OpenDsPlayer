@@ -36,9 +36,11 @@ abstract final class TvKeys {
   static final Set<LogicalKeyboardKey> left = {LogicalKeyboardKey.arrowLeft};
   static final Set<LogicalKeyboardKey> right = {LogicalKeyboardKey.arrowRight};
 
-  /// 播放/暂停：KEYCODE_MEDIA_PLAY_PAUSE(85)
+  /// 播放/暂停：KEYCODE_MEDIA_PLAY_PAUSE(85) + 键盘空格（桌面用户诉求
+  /// 2026-12-09：PC 上按空格应能播放/暂停，与主流播放器一致）。
   static final Set<LogicalKeyboardKey> playPause = {
     LogicalKeyboardKey.mediaPlayPause,
+    LogicalKeyboardKey.space,
   };
 
   /// 快进/快退：KEYCODE_MEDIA_FAST_FORWARD(90) / REWIND(89)

@@ -688,6 +688,10 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     if (player == null) return;
     if (type != null) {
       superResolutionType.value = type;
+      // 2026-12-09：用户选档必须落盘，否则退出播放器重进时 getter 缺省
+      // quality 覆盖选择（「超分不记忆」根因）。无参调用=初始化读当前档，
+      // 不写盘。写盘放在 type != null 分支，与设置页同口径。
+      Pref.superResolutionType = type;
     } else {
       type = superResolutionType.value;
     }
