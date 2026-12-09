@@ -131,12 +131,13 @@ abstract class PlayerKernel extends GetxController {
     });
   }
 
-  /// 解码输出信号（position 流首次推进）：与 videoParams 构成撤帧双信号。
-  /// 只有 MPV 内核在切集过桥期间调用；无过桥帧时零开销。
+  /// 解码输出信号（position 流推进）：2026-12-09 起不再作为撤帧必要条件。
+  /// position 在图片序列/短剧源换集后常停在 0，曾导致双信号不齐卡 2.4s。
+  /// 保留方法仅为 API 兼容，只记录不调度撤帧——撤帧完全由 videoParams
+  /// （notifyFirstFrame）驱动。无过桥帧时零开销。
   void notifyDecodedOutput() {
     if (frozenFrame.value == null) return;
     _switchFrameHandoff.onOutput();
-    _scheduleFrozenFrameHandoff();
   }
 
   /// 切集过桥「预约」（2026-12-08 竞态修复）：宿主在 playEpisode 入口只
