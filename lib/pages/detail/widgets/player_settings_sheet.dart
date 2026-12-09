@@ -189,6 +189,8 @@ Future<void> showPlayerSettingsSheet(
       GStorage.setting.put(SettingBoxKey.preloadNextEpisode, on);
       SmartDialog.showToast(on ? '已开启预加载下一集' : '已关闭预加载下一集');
     },
+    // 硬件直渲（与面板条目同口径）：tap 即 toggle
+    'sheet.hw_render': toggleHwRender,
     if (kernel case final PlayerKernel k?) ...{
       // 翻转/听视频 id 挂载与否随内核能力位（面板条目同口径显隐）
       if (k.capabilities.flip) ...{

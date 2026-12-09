@@ -12,6 +12,7 @@ import 'package:ds_player/plugin/player_kernel/models/video_fit_type.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd_page.dart';
 import 'package:ds_player/services/player/background_play.dart';
+import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage.dart';
 import 'package:ds_player/utils/storage_key.dart';
@@ -21,6 +22,15 @@ import 'package:ds_player/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
+
+/// 切换硬件直渲（Surface 直通）：播放器面板 / 设置页 / 自动化三处同口径。
+/// 写偏好 + 标记渲染管线待重建；生效仍需重进播放页（切换直通模式要重建管线）。
+void toggleHwRender() {
+  final next = !Pref.hwRender;
+  GStorage.setting.put(SettingBoxKey.hwRender, next);
+  KernelPluginManager.renderDirty = true;
+  SmartDialog.showToast('已${next ? '开启' : '关闭'}硬件直渲，重新进入播放页生效');
+}
 
 /// 播放器节条目列表。[refresh] = 面板 StatefulBuilder 的 setState（条目
 /// 变更后实时反映副标题/chips 选中态）。
@@ -104,6 +114,24 @@ List<Widget> buildPlayerSection(
           barrierColor: Colors.transparent,
           builder: (_) => const PersistentOsdPage(),
         );
+      },
+    ),
+
+    // 硬件直渲（Surface 直通，2026-12-09）：用户要求与「常驻屏显」同级，
+    // 直接放面板里可切（上一版误加到画面常驻屏显上，已回退）。切换需重建
+    // 渲染管线，与设置页同口径提示「重进播放页生效」。
+    SwitchListTile(
+      dense: true,
+      secondary: const Icon(Icons.hd_outlined, size: 20),
+      title: const Text('硬件直渲', style: TextStyle(fontSize: 14)),
+      subtitle: const Text(
+        'Surface 直通 · 切换后重新进入播放页生效',
+        style: TextStyle(fontSize: 12),
+      ),
+      value: Pref.hwRender,
+      onChanged: (_) {
+        toggleHwRender();
+        refresh();
       },
     ),
 

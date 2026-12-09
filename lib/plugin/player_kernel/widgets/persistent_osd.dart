@@ -12,16 +12,9 @@ import 'package:battery_plus/battery_plus.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd_position.dart';
 import 'package:ds_player/services/media/net_speed.dart';
-import 'package:ds_player/services/player/kernel_plugin.dart';
-import 'package:ds_player/utils/storage.dart';
 import 'package:ds_player/utils/storage_pref.dart';
-import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart' show Obx, RxInt, RxString, Worker, ever;
 import 'package:material_ui/material_ui.dart';
-
-/// 硬件直渲 OSD 开关的跨实例通知（内嵌/全屏共用一份）：点击后 bump，
-/// 两个 PersistentOsd 实例的 Obx 都即时刷新按钮颜色，不依赖页面 setState。
-final RxInt hwRenderOsdRevision = RxInt(0);
 
 /// 六项开关的稳定键（与设置页共享，勿随意改——改键会丢用户勾选）。
 abstract final class PersistentOsdKey {
@@ -193,9 +186,9 @@ class _PersistentOsdState extends State<PersistentOsd> {
       // revision 变更触发重建；flags 本身只读不写。
       PersistentOsdKey.revision.value;
       final flags = Pref.persistentOsdFlags;
-      // 2026-12-09：硬件直渲按钮恒常驻，故不再因「所有信息项关闭」而整层
-      // 早退——只要本层 active 且控制栏隐藏就显示（按钮总在，信息 chips 可选）。
-      if (!widget.active || widget.controlsVisible) {
+      if (!widget.active ||
+          widget.controlsVisible ||
+          !flags.values.any((v) => v)) {
         return const SizedBox.shrink();
       }
       // 四项各自成组：同一角落内的项按用户排序自上而下排列。
@@ -208,105 +201,48 @@ class _PersistentOsdState extends State<PersistentOsd> {
         if (chip == null) continue;
         groups[positions[key] ?? OsdPosition.topRight]!.add(chip);
       }
-      return Stack(
-        children: [
-          // 信息 chips 整组 IgnorePointer：文字不挡播放器手势。
-          IgnorePointer(
-            child: Stack(
-              children: [
-                for (final entry in groups.entries)
-                  if (entry.value.isNotEmpty)
-                    Positioned(
-                      left:
-                          entry.key == OsdPosition.topLeft ||
-                                  entry.key == OsdPosition.bottomLeft
-                              ? 10
-                              : null,
-                      right:
-                          entry.key == OsdPosition.topRight ||
-                                  entry.key == OsdPosition.bottomRight
-                              ? 10
-                              : null,
-                      top:
-                          entry.key == OsdPosition.topLeft ||
-                                  entry.key == OsdPosition.topRight
-                              ? 4
-                              : null,
-                      bottom:
-                          entry.key == OsdPosition.bottomLeft ||
-                                  entry.key == OsdPosition.bottomRight
-                              ? 4
-                              : null,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment:
-                            entry.key == OsdPosition.topLeft ||
-                                    entry.key == OsdPosition.bottomLeft
-                                ? CrossAxisAlignment.start
-                                : CrossAxisAlignment.end,
-                        children: [
-                          for (var i = 0; i < entry.value.length; i++) ...[
-                            if (i > 0) const SizedBox(height: 4),
-                            entry.value[i],
-                          ],
-                        ],
-                      ),
-                    ),
-              ],
-            ),
-          ),
-          // 硬件直渲按钮独立于 IgnorePointer：唯独这一小块可点。
-          _hwRenderToggle(),
-        ],
-      );
-    });
-  }
-
-  /// 硬件直渲快捷开关（2026-12-09 用户诉求：把这个设置项也加到播放器
-  /// 常驻屏显上，随时可切）。独立于信息 chips 的 IgnorePointer——信息文字
-  /// 不挡手势，唯独这一小块可点。位置固定在右上角顶部（略下移避开片名）。
-  /// 语义与设置页完全同款：写 hwRender + renderDirty + toast「重进播放页生效」。
-  Widget _hwRenderToggle() {
-    return Obx(() {
-      hwRenderOsdRevision.value; // 订阅跨实例刷新
-      final on = Pref.hwRender;
-      return Positioned(
-        top: 4,
-        right: 10,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            final next = !Pref.hwRender;
-            GStorage.setting.put('hwRender', next);
-            KernelPluginManager.renderDirty = true;
-            hwRenderOsdRevision.value++;
-            SmartDialog.showToast(
-                '已${next ? '开启' : '关闭'}硬件直渲，重新进入播放页生效');
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: on ? const Color(0x66000000) : const Color(0x33000000),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: on ? const Color(0xFF4CAF50) : const Color(0x88FFFFFF),
-                width: 1,
-              ),
-            ),
-            child: Text(
-              on ? '直渲·开' : '直渲·关',
-              style: TextStyle(
-                color: on ? const Color(0xFF4CAF50) : const Color(0xF0FFFFFF),
-                fontSize: Pref.persistentOsdFontSize.toDouble(),
-                shadows: const [
-                  Shadow(
-                      offset: Offset(0, 1),
-                      blurRadius: 3,
-                      color: Color(0xA6000000)),
-                ],
-              ),
-            ),
-          ),
+      return IgnorePointer(
+        child: Stack(
+          children: [
+            for (final entry in groups.entries)
+              if (entry.value.isNotEmpty)
+                Positioned(
+                  left:
+                      entry.key == OsdPosition.topLeft ||
+                          entry.key == OsdPosition.bottomLeft
+                      ? 10
+                      : null,
+                  right:
+                      entry.key == OsdPosition.topRight ||
+                          entry.key == OsdPosition.bottomRight
+                      ? 10
+                      : null,
+                  top:
+                      entry.key == OsdPosition.topLeft ||
+                          entry.key == OsdPosition.topRight
+                      ? 4
+                      : null,
+                  bottom:
+                      entry.key == OsdPosition.bottomLeft ||
+                          entry.key == OsdPosition.bottomRight
+                      ? 4
+                      : null,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment:
+                        entry.key == OsdPosition.topLeft ||
+                            entry.key == OsdPosition.bottomLeft
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < entry.value.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 4),
+                        entry.value[i],
+                      ],
+                    ],
+                  ),
+                ),
+          ],
         ),
       );
     });
