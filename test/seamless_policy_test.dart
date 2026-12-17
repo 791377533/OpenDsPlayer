@@ -1,3 +1,5 @@
+import 'package:ds_player/plugin/player_kernel/kernel_capabilities.dart';
+import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/services/player/seamless_policy.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -254,6 +256,27 @@ void main() {
         ),
         isFalse,
       );
+    });
+  });
+
+  group('kernelSupportsSeamless（MDK 能力矩阵）', () {
+    test('MPV 全平台支持双实例', () {
+      expect(kernelSupportsSeamless(KernelId.mpv, isWindows: true), isTrue);
+      expect(kernelSupportsSeamless(KernelId.mpv, isWindows: false), isTrue);
+    });
+
+    test('Windows 的 exo 通道即 MDK，支持第二播放器预热', () {
+      expect(kernelSupportsSeamless(KernelId.exo, isWindows: true), isTrue);
+    });
+
+    test('Android 官方 Exo 与 IJK 不支持，回落单实例过桥帧', () {
+      expect(kernelSupportsSeamless(KernelId.exo, isWindows: false), isFalse);
+      expect(kernelSupportsSeamless(KernelId.ijk, isWindows: true), isFalse);
+    });
+
+    test('能力位默认关闭，显式声明才开启', () {
+      expect(const KernelCapabilities().seamless, isFalse);
+      expect(const KernelCapabilities(seamless: true).seamless, isTrue);
     });
   });
 

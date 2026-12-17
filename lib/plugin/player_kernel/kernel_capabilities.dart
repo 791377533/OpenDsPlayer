@@ -1,3 +1,5 @@
+import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
+
 /// 内核能力位声明（docs/player/CONTROL-BAR-UNIFY-DESIGN.md §3.1）：
 /// 控制栏按能力位驱动按钮显隐（不按内核名 hardcode），未来 ijk/vlc 内核
 /// 声明各自能力即自动获得一致控制栏。
@@ -41,7 +43,15 @@ class KernelCapabilities {
   final bool subtitle;
 
   /// 双实例无缝换集：内核能预置第二播放器实例提前 open 下一集停在首帧，
-  /// 并在切集时原子交接（仅 MPV 声明；对照 ds_player 1.3.4）。宿主按能力
-  /// 位分流预热/提交，其它内核回落单实例过桥帧。
+  /// 并在切集时原子交接（MPV 全平台 + Windows 的 exo/MDK；对照 ds_player
+  /// 1.3.4）。宿主按能力位分流预热/提交，其它内核回落单实例过桥帧。
   final bool seamless;
 }
+
+/// 双实例无缝能力矩阵（单一事实源，纯函数便于单测）。
+///
+/// MPV 走 media_kit 第二 Player + VideoController；exo 通道在 Windows 由
+/// fvp(MDK) 驱动，可用第二个 VideoPlayerController 独立预热首帧。Android
+/// 官方 Exo 与 IJK 为控制解码内存仍走单实例过桥帧，不声明该能力。
+bool kernelSupportsSeamless(KernelId kernel, {required bool isWindows}) =>
+    kernel == KernelId.mpv || (kernel == KernelId.exo && isWindows);

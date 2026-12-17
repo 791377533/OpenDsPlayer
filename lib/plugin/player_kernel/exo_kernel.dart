@@ -1,8 +1,9 @@
-import 'dart:async' show Timer, unawaited;
+import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:ui' as ui show Image;
 
 import 'package:ds_player/models/video/play/url.dart' show Volume;
 import 'package:ds_player/plugin/player_kernel/exo_embedded_subs.dart';
+import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/services/media/shot_service.dart';
 import 'package:ds_player/plugin/player_kernel/media_container.dart'
@@ -12,6 +13,7 @@ import 'package:ds_player/plugin/mpv_kernel/models/data_status.dart';
 import 'package:ds_player/plugin/mpv_kernel/models/play_status.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
+import 'package:ds_player/services/player/seamless_policy.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/t4/play_resolver.dart' show probeStream;
@@ -38,6 +40,26 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
   }
 
   VideoPlayerController? _vc;
+
+  // ===== 双实例无缝换集（2026-12-17，Windows MDK = exo 通道）=====
+  // 与 MPV 第二播放器同构：standby controller 提前 initialize 下一集，
+  // 静音起播拿到首帧后 pause，不接 _onTick（事件不得污染当前集）。切集时
+  // 原子换主备、视图换绑到已出画的纹理，旧 controller 延迟释放。
+  VideoPlayerController? _standbyVc;
+  DataSource? _standbyDataSource;
+  String? _standbyKey;
+  /// 实际预热 URL：字节缓存落地后同一 key 会从网关直链切成 /vp/，须重预热
+  String? _standbySource;
+  Map<String, String> _standbyHeaders = const {};
+  bool _standbyReady = false;
+  Timer? _standbyTtl;
+  /// 预载串行锁（宿主补集队列可能连续触发，同时只保留一个 standby）
+  Future<bool>? _primeInFlight;
+  /// 丢弃计数：预载飞行中被换源/关闭打断时据此弃用过期实例
+  int _standbyGeneration = 0;
+
+  @override
+  bool get seamlessPrepared => _standbyReady && _standbyKey != null;
 
   /// 锁屏时被本 observer 暂停的标记：回前台只恢复自己暂停的，
   /// 不碰用户手动暂停的（对齐 MPV 视图 _pauseDueToPauseUponEnteringBackgroundMode）
@@ -322,8 +344,17 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
       //（基类 setVolume，YouTube/B站系主流做法），本条目三内核一致
       // screenshot：MediaMetadataRetriever 抽帧（shot_service，基类
       // boundary 路径对外部纹理不可靠已弃）
-      const KernelCapabilities(
-          videoFit: true, netSpeed: true, playerVolume: true, screenshot: true);
+      // seamless：Windows 的 exo 通道由 fvp(MDK) 驱动，第二
+      // VideoPlayerController 可独立预热首帧；Android 官方 Exo 为控制内存
+      // 仍走单实例过桥帧（能力矩阵见 kernelSupportsSeamless）。
+      KernelCapabilities(
+        videoFit: true,
+        netSpeed: true,
+        playerVolume: true,
+        screenshot: true,
+        seamless: kernelSupportsSeamless(KernelId.exo,
+            isWindows: PlatformUtils.isWindows),
+      );
 
   /// 最近一次播放的 headers（截图抽帧防盗链用）
   Map<String, String> _lastHttpHeaders = const {};
@@ -371,6 +402,274 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
     }
   }
 
+  // ===== 双实例无缝换集（MDK/Windows exo 通道）=====
+
+  @override
+  Future<bool> prepareSeamlessNext(
+    DataSource dataSource, {
+    required String key,
+    required Map<String, String> httpHeaders,
+    double speed = 1.0,
+  }) async {
+    final inflight = _primeInFlight;
+    if (inflight != null) return inflight;
+    final task = _prepareSeamlessNext(
+      dataSource,
+      key: key,
+      httpHeaders: httpHeaders,
+      speed: speed,
+    );
+    _primeInFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (identical(_primeInFlight, task)) _primeInFlight = null;
+    }
+  }
+
+  Future<bool> _prepareSeamlessNext(
+    DataSource dataSource, {
+    required String key,
+    required Map<String, String> httpHeaders,
+    required double speed,
+  }) async {
+    // 同 key 同源幂等；缓存 URL 变化（网关直链 → /vp/）则丢弃重来
+    if (canReuseStandby(
+      ready: _standbyReady,
+      standbyKey: _standbyKey,
+      standbySource: _standbySource,
+      key: key,
+      source: dataSource.videoSource,
+    )) {
+      return true;
+    }
+    _discardStandby();
+    if (_playerCount == 0) return false;
+    final generation = _standbyGeneration;
+    final bool? probedHls =
+        dataSource is NetworkSource ? dataSource.hlsHint : null;
+    VideoPlayerController? standby;
+    try {
+      final controller = VideoPlayerController.networkUrl(
+        Uri.parse(ensureFileScheme(dataSource.videoSource)),
+        httpHeaders: httpHeaders,
+        formatHint: probedHls == null
+            ? _formatHintOf(dataSource.videoSource, false)
+            : (probedHls ? VideoFormat.hls : null),
+        // 与正式播放同口径：压掉 video_player 内置 lifecycle 观察者
+        videoPlayerOptions: VideoPlayerOptions(
+          allowBackgroundPlayback: true,
+        ),
+      );
+      standby = controller;
+      await controller.initialize().timeout(kSeamlessPrimeTimeout);
+      if (!_primeStillValid(generation, controller)) return false;
+
+      // 预热静音：第二实例只为准备纹理，绝不能和当前集双声叠加
+      await controller.setVolume(0);
+      final size0 = controller.value.size;
+      if (size0.width <= 0 || size0.height <= 0) {
+        // video_player 的 initialize 只保证 prepared，尺寸/首帧常晚于它；
+        // 用临时 listener 等尺寸非零，再暂停定格——交接时纹理已有画面。
+        final firstFrame = Completer<void>();
+        void onFrame() {
+          final s = controller.value.size;
+          if (s.width > 0 && s.height > 0 && !firstFrame.isCompleted) {
+            firstFrame.complete();
+          }
+        }
+
+        controller.addListener(onFrame);
+        try {
+          await controller.play();
+          onFrame(); // 起播与尺寸事件可能在 await 之前就到达
+          await firstFrame.future.timeout(kSeamlessPrimeTimeout);
+        } finally {
+          controller.removeListener(onFrame);
+        }
+      } else {
+        await controller.play();
+      }
+      if (!_primeStillValid(generation, controller)) return false;
+      await controller.pause();
+      // 预热起播可能推进了几十毫秒，交回 0 由 commit 的 seekSeconds 决定进度
+      if (controller.value.position > const Duration(milliseconds: 80)) {
+        await controller.seekTo(Duration.zero);
+      }
+      await controller.setPlaybackSpeed(speed);
+      if (!_primeStillValid(generation, controller)) return false;
+
+      _standbyVc = controller;
+      _standbyDataSource = dataSource;
+      _standbyKey = key;
+      _standbySource = dataSource.videoSource;
+      _standbyHeaders = Map<String, String>.from(httpHeaders);
+      _standbyReady = true;
+      // 长时间不切集则释放，避免两路解码器常驻（与 MPV 同口径）
+      _standbyTtl?.cancel();
+      _standbyTtl = Timer(kSeamlessPreparedTtl, () {
+        if (_standbyKey == key) _discardStandby();
+      });
+      PlayDiag.event('seamless.prepared', 'key=$key');
+      return true;
+    } catch (e) {
+      if (standby != null) unawaited(_disposeStandbyController(standby));
+      _discardStandby();
+      PlayDiag.event('seamless.prepare.failed', '$e');
+      if (kDebugMode) debugPrint('[exo-seamless] prepare failed: $e');
+      return false;
+    }
+  }
+
+  bool _primeStillValid(int generation, VideoPlayerController controller) {
+    if (generation == _standbyGeneration && _playerCount > 0) return true;
+    unawaited(_disposeStandbyController(controller));
+    return false;
+  }
+
+  Future<void> _disposeStandbyController(VideoPlayerController vc) async {
+    try {
+      await vc.dispose();
+    } catch (_) {
+      // 换绑/销毁竞态下的重复释放无需外抛
+    }
+  }
+
+  @override
+  Future<bool> commitSeamlessNext({
+    required String key,
+    bool autoplay = true,
+    double speed = 1.0,
+    int seekSeconds = 0,
+  }) async {
+    if (!_standbyReady || _standbyKey != key || _standbyVc == null) {
+      PlayDiag.event(
+        'seamless.commit.miss',
+        'key=$key ready=$_standbyReady standby=$_standbyKey seek=$seekSeconds',
+      );
+      return false;
+    }
+    _standbyTtl?.cancel();
+    _standbyTtl = null;
+
+    final newVc = _standbyVc!;
+    final oldVc = _vc;
+    final frozen = _frozenVc;
+    final newDataSource = _standbyDataSource;
+    final newUrl = _standbySource ?? dataSource.videoSource;
+    final newHeaders = _standbyHeaders;
+
+    // 先转移 ownership：后续任何 await 期间 discard/dispose 都不能回收新实例
+    _standbyVc = null;
+    _standbyDataSource = null;
+    _standbyKey = null;
+    _standbySource = null;
+    _standbyHeaders = const {};
+    _standbyReady = false;
+    _standbyGeneration++;
+
+    // 旧集立即静音摘监听，残余 tick 不得再写新集状态或误报播完
+    oldVc?.removeListener(_onTick);
+    try {
+      await oldVc?.pause();
+    } catch (_) {}
+    _frameHandoffTimer?.cancel();
+    _frameHandoffTimer = null;
+    _frozenVc = null;
+    frameReady.value = true;
+
+    // standby 预热时静音，接管时恢复（音量本身仍由系统音量条控制）
+    try {
+      await newVc.setVolume(1.0);
+    } catch (_) {}
+    _vc = newVc;
+    newVc.addListener(_onTick);
+    if (newDataSource != null) _dataSource = newDataSource;
+    _lastHttpHeaders = newHeaders;
+    isLive = false; // 无缝预热只用于点播/短剧，不走直播语义
+    _releaseHold();
+    _pausedByLifecycle = false;
+    _completedNotified = false;
+    _formatRetry = null;
+    _formatRetried = false;
+    _stallTicks = 0;
+    firstFrameAt = null;
+    clearFrozenFrame();
+    consumeSwitchFrame();
+
+    final val = newVc.value;
+    dataStatus.value = DataStatus.loaded;
+    isBuffering.value = false;
+    position.value = 0;
+    buffered.value =
+        val.buffered.isEmpty ? 0 : val.buffered.last.end.inSeconds;
+    updateDuration(val.duration);
+    final size = val.size;
+    isAudioTrack.value = size == Size.zero;
+    if (size.width > 0 && size.height > 0) {
+      resolutionLabel.value =
+          resolutionTextOf(size.width.round(), size.height.round());
+      final vertical = size.height > size.width;
+      if (isVertical.value != vertical) {
+        isVertical.value = vertical;
+        if (isFullScreen.value) unawaited(changeOrientation(isVertical: vertical));
+      }
+    } else {
+      resolutionLabel.value = '';
+    }
+    firstFrameAt = DateTime.now();
+    // commit 不走 setDataSource：另起诊断会话，避免新集事件并进上一集
+    PlayDiag.sessionStart(newUrl,
+        kernel: 'exo', isLive: false, headers: newHeaders);
+    notifyFirstFrame();
+    vcEpoch.value++; // 内嵌/全屏视图换绑到新纹理
+
+    // 视图换绑后再释放旧纹理，否则 VideoPlayer(old) 下一帧拿已释放 id 会抛
+    final stale = <VideoPlayerController?>[oldVc, frozen]
+        .whereType<VideoPlayerController>()
+        .toList();
+    if (stale.isNotEmpty) {
+      unawaited(Future<void>.delayed(const Duration(milliseconds: 120), () async {
+        for (final c in stale) {
+          await _disposeStandbyController(c);
+        }
+      }));
+    }
+
+    await setPlaybackSpeed(speed);
+    if (autoplay) {
+      await play();
+    } else {
+      await pause(notify: false);
+    }
+    // 续播：直接对新实例 seek，不重新 initialize（避免黑屏与二次缓冲）
+    if (seekSeconds > 0) {
+      try {
+        await newVc.seekTo(Duration(seconds: seekSeconds));
+        position.value = seekSeconds;
+      } catch (_) {}
+    }
+    PlayDiag.event('seamless.committed', 'key=$key');
+    return true;
+  }
+
+  @override
+  void discardSeamlessNext() => _discardStandby();
+
+  void _discardStandby() {
+    _standbyGeneration++;
+    _standbyTtl?.cancel();
+    _standbyTtl = null;
+    final vc = _standbyVc;
+    _standbyVc = null;
+    _standbyDataSource = null;
+    _standbyKey = null;
+    _standbySource = null;
+    _standbyHeaders = const {};
+    _standbyReady = false;
+    if (vc != null) unawaited(_disposeStandbyController(vc));
+  }
+
   @override
   void notifyFirstFrame() {
     super.notifyFirstFrame();
@@ -399,6 +698,9 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
     // 新会话不继承长按加压态（换集/切内核时手势事件已断，残留 true 会让
     // 新片直接按 3x 起播且 UI 显示「倍速中」）
     resetLongPressBoostState();
+    // 走到单实例 setDataSource 即本次未走无缝交接，预置实例已过期
+    //（换画质/代理自愈/key 不匹配切集），先释放避免两路解码常驻
+    discardSeamlessNext();
     this.isLive = isLive;
     this.width = width;
     this.height = height;
@@ -905,6 +1207,7 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
     positionListeners.clear();
     _clearEndConfirm();
     _embeddedTracks.clear(); // D5：轨道快照随会话销毁（native 侧单槽已在 vc.dispose 清位）
+    discardSeamlessNext(); // 双实例：预置播放器不得随内核销毁留在后台
     _disposeController();
     WidgetsBinding.instance.removeObserver(this);
     _instance = null;
