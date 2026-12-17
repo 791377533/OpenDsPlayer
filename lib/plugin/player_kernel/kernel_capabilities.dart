@@ -11,6 +11,7 @@ class KernelCapabilities {
     this.listenVideo = false,
     this.playerVolume = false,
     this.subtitle = true,
+    this.seamless = false,
   });
 
   /// 超分辨率菜单（mpv shader 画面增强）
@@ -38,4 +39,9 @@ class KernelCapabilities {
   /// 外挂字幕（docs/player/SUBTITLE-DESIGN.md §5.0 三内核矩阵全 true：
   /// MPV 原生 sub-add 管线 + Exo/IJK 自绘 Overlay；控制栏/面板按此显隐）
   final bool subtitle;
+
+  /// 双实例无缝换集：内核能预置第二播放器实例提前 open 下一集停在首帧，
+  /// 并在切集时原子交接（仅 MPV 声明；对照 ds_player 1.3.4）。宿主按能力
+  /// 位分流预热/提交，其它内核回落单实例过桥帧。
+  final bool seamless;
 }

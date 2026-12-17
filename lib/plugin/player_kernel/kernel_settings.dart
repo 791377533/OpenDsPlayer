@@ -135,6 +135,25 @@ List<Widget> buildPlayerSection(
       },
     ),
 
+    // 双实例无缝换集（仅 MPV 声明 seamless 能力）：预置第二播放器提前
+    // open 下一集停在首帧，切集原子交接、无黑屏；依赖「预载下一集」开关。
+    if (kernel.capabilities.seamless)
+      SwitchListTile(
+        dense: true,
+        secondary: const Icon(Icons.call_split, size: 20),
+        title: const Text('无缝换集', style: TextStyle(fontSize: 14)),
+        subtitle: const Text(
+          '预置播放器提前就绪，切集无黑屏（需开启预载）',
+          style: TextStyle(fontSize: 12),
+        ),
+        value: Pref.seamlessPlayback,
+        onChanged: (v) {
+          GStorage.setting.put(SettingBoxKey.seamlessPlayback, v);
+          if (!v) kernel.discardSeamlessNext();
+          refresh();
+        },
+      ),
+
     // 画面比例（capabilities.videoFit，三内核通用：VideoFitType 基类 Rx，
     // 全局记忆；与底栏 _fitMenu 同一 toggleVideoFit 收口）
     if (kernel.capabilities.videoFit)

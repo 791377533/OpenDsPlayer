@@ -40,6 +40,7 @@ import 'package:ds_player/services/media/net_speed.dart';
 import 'package:ds_player/services/player/kernel_factory.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/player/kernel_switcher.dart';
+import 'package:ds_player/services/player/seamless_policy.dart';
 import 'package:ds_player/services/diag/degrade_policy.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/log/audit_log.dart';
@@ -871,8 +872,42 @@ class DetailController extends GetxController {
         _byteAttempts[key] = (_byteAttempts[key] ?? 0) + 1;
         await _preloadBytes(result, episode, key);
       }
+      // 双实例无缝：紧邻的下一集预置到第二播放器，停在首帧待交接。
+      // 只在直链可播 + 开关开 + 预载开时生效；失败静默回落单实例。
+      if (episode == episodeIndex.value + 1) {
+        await _primeSeamlessNext(key, result);
+      }
     } catch (_) {
       // 预取失败静默：真切到该集时走正常解析
+    }
+  }
+
+  /// 预置下一集到 MPV 第二播放器实例（无缝换集，对照 ds_player 1.3.4）。
+  /// 用与正式播放完全一致的 URL（含短剧回环代理改写）open 并停在首帧，
+  /// 这样用户点「下一集」时内核可直接原子交接，省掉 open + 首帧等待黑屏。
+  Future<void> _primeSeamlessNext(String key, T4PlayResult result) async {
+    final plPlayer = player;
+    if (plPlayer == null || !plPlayer.capabilities.seamless) return;
+    if (!canPrimeSeamless(
+      seamlessEnabled: Pref.seamlessPlayback,
+      preloadEnabled: Pref.preloadNextEpisode,
+      isDirectPlayable:
+          result.type == PlayType.direct && result.url.startsWith('http'),
+    )) {
+      return;
+    }
+    if (_closed || lineIndex.value.toString() != key.split(':').first) return;
+    try {
+      final effective = await _usePreloadedResult(result);
+      final playUrl = qualityUrlOf(effective);
+      await plPlayer.prepareSeamlessNext(
+        NetworkSource(videoSource: playUrl),
+        key: key,
+        httpHeaders: effective.headers,
+        speed: plPlayer.basePlaybackSpeed,
+      );
+    } catch (_) {
+      // 预置失败静默：正常切集链路不受影响
     }
   }
 
@@ -1235,6 +1270,9 @@ class DetailController extends GetxController {
           qualityUrlOf(effective),
           effective.headers,
           seekSeconds: keepPosition ? plPlayer.position.value : seekSeconds,
+          // 无缝交接 key：仅从头起播（seek<=0）才允许命中，续播进度必须
+          // 走 setDataSource 的 seekTo，否则会丢进度。
+          seamlessKey: seekSeconds <= 0 && !keepPosition ? '$line:$episode' : null,
         );
         Audit.log('play.start',
             target: '${site.name}·${vod.vodName} ${ep.name}',
@@ -2440,6 +2478,7 @@ class DetailController extends GetxController {
     double? speed,
     bool autoplay = true,
     bool silent = false,
+    String? seamlessKey,
   }) async {
     // 页面已退出：direct/jx/降级 rebuild/switchQuality 全部启动汇聚于此，
     // 一处守卫挡住全部「onClose 后迟到起播」的幽灵播放复活
@@ -2503,29 +2542,50 @@ class DetailController extends GetxController {
     _dsWorker = ever(plPlayer.dataStatus, _onDataStatusChanged);
 
     PlayerKernel.setPlayCallBack(plPlayer.play);
-    // ignore: cascade_invocations
-    await plPlayer.setDataSource(
-      NetworkSource(videoSource: fastPlayUrl),
-      autoplay: autoplay,
-      // 带上当前倍速：换集重建 controller 后不回落 1x（UI 显示与实际一致）；
-      // 内核切换传快照倍速（speed 参数）。**取 basePlaybackSpeed**：长按
-      // 临时加压中切内核/换集时，临时的 3x 不能当成用户设置带进新会话
-      //（否则新会话永久 3x，且手势事件已断无人复位——实测通道）
-      speed: speed ?? plPlayer.basePlaybackSpeed,
-      seekTo: seekSeconds > 0 ? Duration(seconds: seekSeconds) : null,
-      // isVertical 不传：内核按实际分辨率自动判定（短剧竖屏全屏适配）
-      onInit: () {
-        resolving.value = false;
-        if (!silent && seekSeconds > 5) {
-          SmartDialog.showToast(
-            '已恢复到上次进度 ${Duration(seconds: seekSeconds).inMinutes}分${seekSeconds % 60}秒',
-          );
-        }
-        // 源侧协议字幕自动挂载（SUBTITLE-DESIGN.md §八 P2，开关默认开）
-        unawaited(autoLoadProtocolSubs());
-      },
-      httpHeaders: resolvePlayHeaders(headers, url: url),
-    );
+
+    // ===== 双实例无缝换集（对照 ds_player 1.3.4）=====
+    // 若第二播放器已预置好这一集（key 精确匹配、首帧已就绪），直接原子
+    // 交接——省掉 open + 首帧等待，切集全程无黑屏。seek/续播/换画质等
+    // 场景不传 seamlessKey（或不命中），原样走 setDataSource。
+    final effectiveSpeed = speed ?? plPlayer.basePlaybackSpeed;
+    void onReady() {
+      resolving.value = false;
+      if (!silent && seekSeconds > 5) {
+        SmartDialog.showToast(
+          '已恢复到上次进度 ${Duration(seconds: seekSeconds).inMinutes}分${seekSeconds % 60}秒',
+        );
+      }
+      // 源侧协议字幕自动挂载（SUBTITLE-DESIGN.md §八 P2，开关默认开）
+      unawaited(autoLoadProtocolSubs());
+    }
+
+    final committed = seamlessKey != null
+        ? await plPlayer.commitSeamlessNext(
+            key: seamlessKey,
+            autoplay: autoplay,
+            speed: effectiveSpeed,
+          )
+        : false;
+
+    if (!committed) {
+      // ignore: cascade_invocations
+      await plPlayer.setDataSource(
+        NetworkSource(videoSource: fastPlayUrl),
+        autoplay: autoplay,
+        // 带上当前倍速：换集重建 controller 后不回落 1x（UI 显示与实际一致）；
+        // 内核切换传快照倍速（speed 参数）。**取 basePlaybackSpeed**：长按
+        // 临时加压中切内核/换集时，临时的 3x 不能当成用户设置带进新会话
+        //（否则新会话永久 3x，且手势事件已断无人复位——实测通道）
+        speed: effectiveSpeed,
+        seekTo: seekSeconds > 0 ? Duration(seconds: seekSeconds) : null,
+        // isVertical 不传：内核按实际分辨率自动判定（短剧竖屏全屏适配）
+        onInit: onReady,
+        httpHeaders: resolvePlayHeaders(headers, url: url),
+      );
+    } else {
+      // commit 已把内核状态切到新集（loaded/首帧），执行等价的宿主副作用
+      onReady();
+    }
     // 切集即落库：5 秒位置节流的 _lastRecordPos 跨集残留旧值（上一集播到
     // 25s 则新集要到 30s 才 record），短视频/儿歌类整集播完都不触发，
     // 杀进程后历史回退上一集——mergeList 合并儿歌源真机实锤

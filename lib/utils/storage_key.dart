@@ -406,6 +406,10 @@ abstract final class SettingBoxKey {
   // FFmpeg 软解插件开关（停用后 Exo 不加载 ffmpeg so，硬解不支持格式不再
   // 软解兜底；默认开）
   static const String pluginFfmpegEnabled = 'pluginFfmpegEnabled';
+  /// 双实例无缝换集：预置第二播放器实例提前 open 下一集停在首帧，切集时
+  /// 原子交接（对照闭源 ds_player 1.3.4 的 seamlessPlayback）；仅 MPV 生效，
+  /// 依赖预载开关，默认开
+  static const String seamlessPlayback = 'seamlessPlayback';
   /// 预解析下一集直链（切集免解析等待，仅直链源生效；默认开保持现状）
   static const String preloadNextEpisode = 'preloadNextEpisode';
   /// 短剧预载：缓存下一集视频字节（对齐短剧产品形态，默认开）

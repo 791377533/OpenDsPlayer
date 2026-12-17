@@ -198,6 +198,37 @@ abstract class PlayerKernel extends GetxController {
   /// 播放/暂停切换；已播完则重播
   Future<void> replayOrToggle();
 
+  // ===== 双实例无缝换集（2026-12-17，对照 ds_player 1.3.4）=====
+  // 仅 MPV 内核 override。宿主一律经本抽象面调用，禁止 is/as 具体内核。
+  // 默认实现全部 no-op：不支持的内核走原有单实例过桥帧链路。
+
+  /// 预置下一集：第二播放器实例提前 open [dataSource] 并停在首帧。
+  /// [key] = 宿主集的逻辑 key（`line:episode`），提交时按它精确匹配。
+  /// 返回 true 表示已就绪；失败/不支持返回 false（宿主静默回落单实例）。
+  Future<bool> prepareSeamlessNext(
+    DataSource dataSource, {
+    required String key,
+    required Map<String, String> httpHeaders,
+    double speed = 1.0,
+  }) async =>
+      false;
+
+  /// 切集时刻：若预置实例的 key 与 [key] 精确相等，原子交换主备实例并
+  /// 换绑纹理，返回 true（宿主跳过 setDataSource 的 open 等待）；否则
+  /// 返回 false（宿主走原有 setDataSource 链路）。
+  Future<bool> commitSeamlessNext({
+    required String key,
+    bool autoplay = true,
+    double speed = 1.0,
+  }) async =>
+      false;
+
+  /// 丢弃预置实例（切到不匹配集 / 换源 / 页面退出时调用）
+  void discardSeamlessNext() {}
+
+  /// 预置实例是否已就绪且 key 匹配（宿主据此决定是否跳过过桥帧预约）
+  bool get seamlessPrepared => false;
+
   /// 宿主页退出时释放播放计数：归零即销毁内核实例（停掉后台播放、
   /// 释放解码器）。各内核引用计数独立，宿主页禁止 is/as 具体内核，
   /// 统一经本方法释放

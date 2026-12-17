@@ -1526,6 +1526,11 @@ abstract final class Pref {
   static set autoSwitchKernel(bool v) =>
       _setting.put(SettingBoxKey.autoSwitchKernel, v);
 
+  /// 双实例无缝换集（仅 MPV）：预置第二播放器提前 open 下一集停在首帧，
+  /// 切集原子交接，无黑屏无 open 等待。依赖预载开关，默认开
+  static bool get seamlessPlayback =>
+      _setting.get(SettingBoxKey.seamlessPlayback, defaultValue: true);
+
   /// 预解析下一集直链（切集免解析等待，仅直链源生效），默认开保持现状
   static bool get preloadNextEpisode =>
       _setting.get(SettingBoxKey.preloadNextEpisode, defaultValue: true);

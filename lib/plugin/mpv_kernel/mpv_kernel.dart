@@ -1,4 +1,4 @@
-import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:async' show Completer, StreamSubscription, Timer, unawaited;
 import 'dart:convert' show utf8;
 import 'package:path/path.dart' as path;
 import 'dart:ui' show Image;
@@ -22,6 +22,7 @@ import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/log/log_settings.dart';
+import 'package:ds_player/services/player/seamless_policy.dart';
 import 'package:ds_player/services/player/switch_overlay_policy.dart';
 import 'package:ds_player/services/subtitle/sub_entry.dart';
 import 'package:ds_player/utils/asset_utils.dart' show AssetUtils;
@@ -106,6 +107,22 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
 
   /// 播放器实例只读访问（net_speed 网速读数等外部诊断消费）
   Player? get mpvPlayer => _mpv;
+
+  // ===== 双实例无缝换集（2026-12-17，对照 ds_player 1.3.4）=====
+  // 预置（standby）播放器：提前 open 下一集并停在首帧，切集时原子交换为
+  // 主实例。standby 不接 _wireStreams（事件会污染当前集状态），只在就绪后
+  // 由 commit 正式接管；超时/淘汰/退出统一走 _discardStandby 释放。
+  Player? _standby;
+  VideoController? _standbyController;
+  DataSource? _standbyDataSource;
+  String? _standbyKey;
+  bool _standbyReady = false;
+  Timer? _standbyTtl;
+  /// 预载串行锁：宿主补集队列可能连续触发，第二实例同一时刻只保留一个。
+  Future<bool>? _primeInFlight;
+
+  @override
+  bool get seamlessPrepared => _standbyReady && _standbyKey != null;
 
   /// media_kit 视频控制器（Rxn：视图/字幕层 Obx 实时读——mount 早于
   /// setDataSource 就绪的场景禁止 initState 拍照，CLAUDE.md 全屏换面实锤）
@@ -247,6 +264,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
         flip: true,
         listenVideo: true,
         playerVolume: true,
+        seamless: true,
       );
 
   @override
@@ -276,6 +294,9 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     // 新会话不继承长按加压态；播完态重置（守卫链与 Exo 同款教训）
     resetLongPressBoostState();
     playerStatus.value = PlayerStatus.paused;
+    // 走到单实例 setDataSource 即表示本次未走无缝交接，任何预置实例已过期
+    // （换画质/代理自愈/回落切集），先丢弃释放两路解码。
+    _discardStandby();
     this.isLive = isLive;
     _dataSource = dataSource;
     // 与 MPV 内核一致（勿改成「仅显式值才覆盖」）：初值一律 false，方向
@@ -422,6 +443,26 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     final existing = _mpv;
     if (existing != null) return existing;
 
+    final pair = await _createPlayerPair();
+    _mpv = pair.player;
+    videoController.value = pair.controller;
+    _wireStreams(pair.player);
+    // 画质增强默认开（2026-12-07）：把持久化的超分档位下发到 shader。
+    // 此前设置页开关只写 Pref、内核从不读，导致开关是摆设、超分恒 disable；
+    // 现在 player 一创建就按偏好重挂 shader（disable 档走 clr 清空，零开销）。
+    await setShader(Pref.superResolutionType);
+    return pair.player;
+  }
+
+  /// 创建一对「播放器 + 视频输出控制器」。主实例与无缝预置实例共用同一套
+  /// 参数（vo/hwdec/音量/同步），确保交接前后画质、渲染通道完全一致——
+  /// 否则切集瞬间因渲染配置不同会闪一下。
+  ///
+  /// media_kit 以 `player.handle` 为 key 注册 controller，两个独立 Player
+  /// 各自持 controller，互不冲突（NativeVideoController/AndroidVideoController
+  /// 的 `_controllers` HashMap 实锤），这是双实例可行的底层前提。
+  Future<({Player player, VideoController controller})> _createPlayerPair()
+      async {
     final mpvOptions = <String, String>{
       'video-sync': Pref.videoSync,
       if (PlatformUtils.isAndroid) 'ao': Pref.audioOutput,
@@ -438,12 +479,11 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
         options: mpvOptions,
       ),
     );
-    _mpv = player;
 
     // 视频输出：真机不设 vo（render 上下文 + android gpu-context）、
     // attachAfter=false；模拟器 GL 桥 SIGTRAP → mediacodec_embed 直渲绕行
     final emulator = PlatformUtils.isEmulator;
-    videoController.value = await VideoController.create(
+    final controller = await VideoController.create(
       player,
       configuration: VideoControllerConfiguration(
         enableHardwareAcceleration: emulator ? true : Pref.hwRender,
@@ -454,12 +494,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     );
     // 默认 UA（无源下发时的兜底，与浏览器一致）
     player.setMediaHeader(userAgent: BrowserUa.pc);
-    _wireStreams(player);
-    // 画质增强默认开（2026-12-07）：把持久化的超分档位下发到 shader。
-    // 此前设置页开关只写 Pref、内核从不读，导致开关是摆设、超分恒 disable；
-    // 现在 player 一创建就按偏好重挂 shader（disable 档走 clr 清空，零开销）。
-    await setShader(Pref.superResolutionType);
-    return player;
+    return (player: player, controller: controller);
   }
 
   // ===== 流 → 内核状态映射 =====
@@ -683,8 +718,12 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
   }
 
   @override
-  Future<void> setShader([SuperResolutionType? type]) async {
-    final player = _mpv;
+  Future<void> setShader([SuperResolutionType? type]) =>
+      _applyShaderTo(_mpv, type);
+
+  /// 把 shader 档位下发到指定播放器（主实例 / 无缝预置实例共用）。
+  /// 双实例要求交接前后画质一致——预置实例 open 前也走这里挂同一档 shader。
+  Future<void> _applyShaderTo(Player? player, SuperResolutionType? type) async {
     if (player == null) return;
     if (type != null) {
       superResolutionType.value = type;
@@ -829,6 +868,257 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
   @override
   int get positionInMilliseconds => position.value * 1000;
 
+  // ===== 双实例无缝换集实现（对照 ds_player 1.3.4）=====
+
+  /// 播放器当前 state 是否已有有效视频尺寸（真实解码首帧信号）
+  bool _waitVideoParams(Player p) {
+    final vp = p.state.videoParams;
+    return (vp.w ?? 0) > 0 && (vp.h ?? 0) > 0;
+  }
+
+  /// 与 setDataSource 完全同口径的 URL/请求头处理（剥 fragment、容器后缀、
+  /// UA/Referer），保证预置实例 open 的媒体与正式播放逐字节一致。
+  Future<({String video, String? ua, String? referer, Map<String, String> rest})>
+      _resolveMedia(DataSource dataSource, Map<String, String> headers) async {
+    final rawSrc = dataSource.videoSource;
+    final hintExt = containerExtOf(rawSrc);
+    var video = stripUrlFragment(rawSrc);
+    if (hintExt != null && !video.contains(hintExt)) {
+      video = appendPathSuffix(video, hintExt);
+    }
+    String? ua;
+    String? referer;
+    Map<String, String> rest = const {};
+    if (headers.isNotEmpty) {
+      final h = splitMediaHeaders(headers);
+      ua = h.ua ?? BrowserUa.pc;
+      referer = h.referer;
+      rest = h.rest;
+    }
+    return (video: video, ua: ua, referer: referer, rest: rest);
+  }
+
+  @override
+  Future<bool> prepareSeamlessNext(
+    DataSource dataSource, {
+    required String key,
+    required Map<String, String> httpHeaders,
+    double speed = 1.0,
+  }) async {
+    // 串行化：补集队列连续触发时，重复调用直接复用在飞结果
+    final inflight = _primeInFlight;
+    if (inflight != null) return inflight;
+    final task = _prepareSeamlessNext(
+      dataSource,
+      key: key,
+      httpHeaders: httpHeaders,
+      speed: speed,
+    );
+    _primeInFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (identical(_primeInFlight, task)) _primeInFlight = null;
+    }
+  }
+
+  Future<bool> _prepareSeamlessNext(
+    DataSource dataSource, {
+    required String key,
+    required Map<String, String> httpHeaders,
+    required double speed,
+  }) async {
+    // 已就绪同一集：幂等返回；已就绪其它集：丢弃重来
+    if (_standbyReady && _standbyKey == key) return true;
+    _discardStandby();
+    if (_refCount == 0 || _mpv == null) return false;
+    try {
+      final pair = await _createPlayerPair();
+      final player = pair.player;
+      final media = await _resolveMedia(dataSource, httpHeaders);
+
+      // 请求头：与正式播放同口径（open 前 setProperty 复设一次）
+      if (media.ua != null || media.referer != null || media.rest.isNotEmpty) {
+        player.setMediaHeader(
+          userAgent: media.ua,
+          referer: media.referer,
+          headers: media.rest.isEmpty ? null : media.rest,
+        );
+      }
+      if (media.ua != null) {
+        player.setProperty('user-agent', media.ua!);
+      }
+      if (media.referer != null) {
+        player.setProperty('referrer', media.referer!);
+      }
+
+      // 非直播缓冲参数（与 setDataSource 的 Pref.initBuffer 一致）
+      final extras = <String, String>{...Pref.initBuffer(speed)};
+      if (dataSource is FileSource) extras['cache'] = 'no';
+      await _applyShaderTo(player, null);
+      await player.setRate(speed);
+      // play:false —— 停在首帧，不出声、不推进；首帧纹理已渲染就绪。
+      await player.open(
+        Media(media.video, extras: extras.isEmpty ? null : extras),
+        play: false,
+      );
+      // 等待首帧真正渲染（纹理已有内容，交接后不会露黑）。
+      // videoController 在 native 构造时即注册纹理并回调一次 Resize，因此
+      // waitUntilFirstFrameRendered 可能早于真实视频首帧完成——再等 videoParams
+      // 宽高就绪，确保解码器已出画，交接后绝不会露黑底。
+      await pair.controller.waitUntilFirstFrameRendered.timeout(
+        kSeamlessPrimeTimeout,
+      );
+      if (!_waitVideoParams(player)) {
+        final vpReady = Completer<void>();
+        late final StreamSubscription sub;
+        sub = player.stream.videoParams.listen((p) {
+          if ((p.w ?? 0) > 0 && (p.h ?? 0) > 0 && !vpReady.isCompleted) {
+            vpReady.complete();
+          }
+        });
+        // 已到达的参数再兜一次（stream 是行为Subject，订阅即回放当前值）
+        if (_waitVideoParams(player)) vpReady.complete();
+        try {
+          await vpReady.future.timeout(kSeamlessPrimeTimeout);
+        } catch (_) {
+          // 超时：无视频轨/异常源，放弃无缝回落（不阻塞当前集）
+        } finally {
+          sub.cancel();
+        }
+      }
+      if (_refCount == 0) {
+        // 加载飞行中宿主已退出：弃用实例
+        unawaited(player.dispose());
+        return false;
+      }
+
+      _standby = player;
+      _standbyController = pair.controller;
+      _standbyDataSource = dataSource;
+      _standbyKey = key;
+      _standbyReady = true;
+      // 保活上限：长时间不切集（如用户停在当前集）则释放，避免两路解码常驻
+      _standbyTtl?.cancel();
+      _standbyTtl = Timer(kSeamlessPreparedTtl, () {
+        if (_standbyKey == key) _discardStandby();
+      });
+      PlayDiag.event('seamless.prepared', 'key=$key');
+      return true;
+    } catch (e) {
+      // 预载失败静默回落单实例过桥帧，绝不影响当前集播放
+      _discardStandby();
+      PlayDiag.event('seamless.prepare.failed', '$e');
+      if (kDebugMode) debugPrint('[mpv-seamless] prepare failed: $e');
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> commitSeamlessNext({
+    required String key,
+    bool autoplay = true,
+    double speed = 1.0,
+  }) async {
+    if (!_standbyReady ||
+        _standbyKey != key ||
+        _standby == null ||
+        _standbyController == null) {
+      return false;
+    }
+    _standbyTtl?.cancel();
+    _standbyTtl = null;
+
+    final oldPlayer = _mpv;
+    final newPlayer = _standby!;
+    final newController = _standbyController!;
+    final newDataSource = _standbyDataSource;
+
+    // 立即停掉旧集声音：延迟 dispose 的 120ms 内若旧实例继续播放会与
+    // 新集双声叠加；pause 是同步下发的，保证交接瞬间只剩新集出声。
+    oldPlayer?.pause();
+    // 解绑旧主实例事件流；standby 从未 wire，此时才正式接管
+    _unwireStreams();
+    _mpv = newPlayer;
+    if (newDataSource != null) _dataSource = newDataSource;
+    videoController.value = newController;
+    _wireStreams(newPlayer);
+    await setRateQuiet(speed);
+
+    // 同步新实例已就绪的解码参数到内核状态（首帧已渲染，不会再黑）
+    final st = newPlayer.state;
+    duration.value = st.duration.inSeconds;
+    durationInMilliseconds = st.duration.inMilliseconds;
+    position.value = 0;
+    buffered.value = 0;
+    dataStatus.value = DataStatus.loaded;
+    isBuffering.value = false;
+    _hasVideoParams = true;
+    final w = st.videoParams.w ?? 0;
+    final h = st.videoParams.h ?? 0;
+    if (w > 0 && h > 0) {
+      _videoW = w;
+      _videoH = h;
+      resolutionLabel.value = resolutionTextOf(w, h);
+      final vertical = h > w;
+      if (isVertical.value != vertical) {
+        isVertical.value = vertical;
+        if (isFullScreen.value) changeOrientation(isVertical: vertical);
+      }
+    }
+    firstFrameAt = DateTime.now();
+    clearFrozenFrame(); // 双实例首帧已在，过桥帧不再需要
+    // 清掉本次切集在 playEpisode 入口预约的过桥帧信号（commit 不走
+    // setDataSource 消费它），避免残留污染下一次单实例切集。
+    consumeSwitchFrame();
+    vcEpoch.value++; // 触发视图换绑到新纹理
+
+    // 旧实例延迟释放：须等视图层换绑完成（下一帧），否则正在显示的旧纹理
+    // 被 dispose 会闪一下；给一帧时间让 SimpleVideo 切到新 controller。
+    Future<void>.delayed(const Duration(milliseconds: 120), () async {
+      await oldPlayer?.dispose();
+    });
+    // oldController 随 oldPlayer.dispose 由 media_kit 的 release 回调统一清理
+    // （NativeVideoController 在 player.release 注册了 _dispose），不重复 dispose。
+
+    if (autoplay) {
+      await play();
+    } else {
+      await pause(notify: false);
+    }
+
+    // 清空预置槽位（ownership 已转给主实例）
+    _standby = null;
+    _standbyController = null;
+    _standbyDataSource = null;
+    _standbyKey = null;
+    _standbyReady = false;
+    PlayDiag.event('seamless.committed', 'key=$key');
+    return true;
+  }
+
+  @override
+  void discardSeamlessNext() => _discardStandby();
+
+  void _discardStandby() {
+    _standbyTtl?.cancel();
+    _standbyTtl = null;
+    final player = _standby;
+    _standby = null;
+    _standbyController = null;
+    _standbyDataSource = null;
+    _standbyKey = null;
+    _standbyReady = false;
+    if (player != null) unawaited(player.dispose());
+  }
+
+  /// 设置速率但不改用户偏好记录（交接内部用）
+  Future<void> setRateQuiet(double speed) async {
+    lastPlaybackSpeed = speed;
+    _playbackSpeed.value = speed;
+    await _mpv?.setRate(speed);
+  }
+
   /// 听视频（vid=no 关画面只出声；再开回 auto）
   @override
   Future<void> setOnlyPlayAudio(bool on) async {
@@ -859,6 +1149,8 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     _autoFsFallbackTimer?.cancel();
     _audioTrackProbeTimer?.cancel();
     _audioTrackProbeTimer = null;
+    _primeInFlight = null;
+    _discardStandby(); // 双实例：页面销毁连预置实例一并释放
     _unwireStreams();
     final mpv = _mpv;
     _mpv = null;
