@@ -40,6 +40,18 @@ public class VideoPlayerPlugin implements FlutterPlugin, AndroidVideoPlayerApi {
   private final VideoPlayerOptions sharedOptions = new VideoPlayerOptions();
   private long nextPlayerIdentifier = 1;
 
+  /**
+   * A2 无缝换集（fork 专属）：按实例混音策略真值表（单测锚点）。
+   *
+   * <p>{@code perInstance == null} 表示该实例未显式请求，沿用全局 {@link #setMixWithOthers}；
+   * 非 null 则精确覆盖。预热实例收到 true 时不申请音频焦点，避免抢占当前集焦点后
+   * 触发自动暂停；commit 后它接管为新主实例，按同一选项继续播放。
+   */
+  @VisibleForTesting
+  static boolean resolveMixWithOthers(@Nullable Boolean perInstance, boolean shared) {
+    return perInstance != null ? perInstance : shared;
+  }
+
   /** Register this with the v2 embedding for the plugin to respond to lifecycle callbacks. */
   public VideoPlayerPlugin() {}
 
@@ -254,6 +266,8 @@ public class VideoPlayerPlugin implements FlutterPlugin, AndroidVideoPlayerApi {
     final String streamInstance = Long.toString(id);
     VideoPlayerOptions playerOptions = new VideoPlayerOptions(sharedOptions);
     playerOptions.backBufferDurationMs = options.getBackBufferDurationMs();
+    playerOptions.mixWithOthers =
+        resolveMixWithOthers(options.getMixWithOthers(), sharedOptions.mixWithOthers);
 
     VideoPlayer videoPlayer =
         PlatformViewVideoPlayer.create(
@@ -276,6 +290,8 @@ public class VideoPlayerPlugin implements FlutterPlugin, AndroidVideoPlayerApi {
     TextureRegistry.SurfaceProducer handle = flutterState.textureRegistry.createSurfaceProducer();
     VideoPlayerOptions playerOptions = new VideoPlayerOptions(sharedOptions);
     playerOptions.backBufferDurationMs = options.getBackBufferDurationMs();
+    playerOptions.mixWithOthers =
+        resolveMixWithOthers(options.getMixWithOthers(), sharedOptions.mixWithOthers);
 
     VideoPlayer videoPlayer =
         TextureVideoPlayer.create(

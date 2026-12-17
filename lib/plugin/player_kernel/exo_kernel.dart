@@ -30,6 +30,17 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+/// A2 音频焦点隔离（2026-12-17）：standby 预热实例显式 mixWithOthers=true，
+/// 经 pigeon CreationOptions 按实例下发到原生，使预热用的 play() 不申请音频焦点。
+/// 根因：commit 后 standby 延迟 play() 争抢焦点，主实例失焦暂停，表现为换集后
+/// 5/8 秒自动暂停；standby 不抢焦点即可消除该竞态，commit 后它接管为新主实例。
+VideoPlayerOptions exoStandbyVideoPlayerOptions() {
+  return VideoPlayerOptions(
+    allowBackgroundPlayback: true,
+    mixWithOthers: true,
+  );
+}
+
 /// ExoPlayer 内核（video_player 官方插件，Android 底层 ExoPlayer/Media3）。
 /// 轻量优先：不支持超分 shader/截图/PiP（UI 按 capability 隐藏）。
 class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
@@ -455,10 +466,9 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
         formatHint: probedHls == null
             ? _formatHintOf(dataSource.videoSource, false)
             : (probedHls ? VideoFormat.hls : null),
-        // 与正式播放同口径：压掉 video_player 内置 lifecycle 观察者
-        videoPlayerOptions: VideoPlayerOptions(
-          allowBackgroundPlayback: true,
-        ),
+        // 与正式播放同口径：压掉 video_player 内置 lifecycle 观察者；
+        // A2：standby 不申请音频焦点，避免预热 play() 打断主实例
+        videoPlayerOptions: exoStandbyVideoPlayerOptions(),
       );
       standby = controller;
       await controller.initialize().timeout(kSeamlessPrimeTimeout);

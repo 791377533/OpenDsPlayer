@@ -83,6 +83,10 @@ class CreationOptions {
   Map<String, String> httpHeaders;
   String? userAgent;
   int? backBufferDurationMs;
+
+  /// 按实例覆盖音频焦点策略；null 表示沿用全局 setMixWithOthers。
+  /// 无缝预热实例传 true，避免预热 play() 抢走主实例焦点导致换集后自动暂停。
+  bool? mixWithOthers;
 }
 
 class TexturePlayerIds {

@@ -20,6 +20,7 @@ import java.util.HashMap;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
@@ -82,6 +83,7 @@ public class VideoPlayerPluginTest {
               null,
               new HashMap<>(),
               null,
+              null,
               null);
 
       final long playerId = plugin.createForPlatformView(options);
@@ -105,12 +107,79 @@ public class VideoPlayerPluginTest {
               null,
               new HashMap<>(),
               null,
+              null,
               null);
 
       final TexturePlayerIds ids = plugin.createForTextureView(options);
 
       final LongSparseArray<VideoPlayer> videoPlayers = getVideoPlayers();
       assertTrue(videoPlayers.get(ids.getPlayerId()) instanceof TextureVideoPlayer);
+    }
+  }
+
+  // ---- A2 无缝换集：按实例 mixWithOthers（单测锚点）----
+
+  @Test
+  public void resolveMixWithOthersHonorsPerInstanceOverride() {
+    assertTrue(VideoPlayerPlugin.resolveMixWithOthers(true, false));
+    assertFalse(VideoPlayerPlugin.resolveMixWithOthers(false, true));
+    assertTrue(VideoPlayerPlugin.resolveMixWithOthers(null, true));
+    assertFalse(VideoPlayerPlugin.resolveMixWithOthers(null, false));
+  }
+
+  @Test
+  public void createForTextureViewAppliesPerInstanceMixWithOthers() throws Exception {
+    plugin.setMixWithOthers(false);
+    try (MockedStatic<TextureVideoPlayer> mockedTextureVideoPlayerStatic =
+        mockStatic(TextureVideoPlayer.class)) {
+      mockedTextureVideoPlayerStatic
+          .when(() -> TextureVideoPlayer.create(any(), any(), any(), any(), any()))
+          .thenReturn(mock(TextureVideoPlayer.class));
+
+      final CreationOptions options =
+          new CreationOptions(
+              "https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4",
+              null,
+              new HashMap<>(),
+              null,
+              null,
+              true);
+
+      plugin.createForTextureView(options);
+
+      ArgumentCaptor<VideoPlayerOptions> captor =
+          ArgumentCaptor.forClass(VideoPlayerOptions.class);
+      mockedTextureVideoPlayerStatic.verify(
+          () -> TextureVideoPlayer.create(any(), any(), any(), any(), captor.capture()));
+      assertTrue(captor.getValue().mixWithOthers);
+    }
+  }
+
+  @Test
+  public void createForTextureViewFallsBackToGlobalMixWithOthers() throws Exception {
+    plugin.setMixWithOthers(true);
+    try (MockedStatic<TextureVideoPlayer> mockedTextureVideoPlayerStatic =
+        mockStatic(TextureVideoPlayer.class)) {
+      mockedTextureVideoPlayerStatic
+          .when(() -> TextureVideoPlayer.create(any(), any(), any(), any(), any()))
+          .thenReturn(mock(TextureVideoPlayer.class));
+
+      final CreationOptions options =
+          new CreationOptions(
+              "https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4",
+              null,
+              new HashMap<>(),
+              null,
+              null,
+              null);
+
+      plugin.createForTextureView(options);
+
+      ArgumentCaptor<VideoPlayerOptions> captor =
+          ArgumentCaptor.forClass(VideoPlayerOptions.class);
+      mockedTextureVideoPlayerStatic.verify(
+          () -> TextureVideoPlayer.create(any(), any(), any(), any(), captor.capture()));
+      assertTrue(captor.getValue().mixWithOthers);
     }
   }
 }

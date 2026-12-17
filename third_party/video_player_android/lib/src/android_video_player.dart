@@ -9,6 +9,7 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 
 import 'messages.g.dart' hide videoEvents;
 import 'messages.g.dart' as pigeon show videoEvents;
+import 'mix_policy.dart';
 import 'platform_view_player.dart';
 
 /// The non-test implementation of `_apiProvider`.
@@ -104,6 +105,10 @@ class AndroidVideoPlayer extends VideoPlayerPlatform {
       userAgent: userAgent,
       formatHint: formatHint,
       backBufferDurationMs: options.videoPlayerOptions?.backBufferDurationMs,
+      // A2：仅显式 true 才按实例覆盖，null 沿用全局 setMixWithOthers。
+      mixWithOthers: resolvePerInstanceMixWithOthers(
+        options.videoPlayerOptions?.mixWithOthers,
+      ),
     );
 
     final int playerId;
