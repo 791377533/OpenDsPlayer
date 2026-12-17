@@ -259,19 +259,17 @@ void main() {
     });
   });
 
-  group('kernelSupportsSeamless（MDK 能力矩阵）', () {
+  group('kernelSupportsSeamless（全平台能力矩阵）', () {
     test('MPV 全平台支持双实例', () {
-      expect(kernelSupportsSeamless(KernelId.mpv, isWindows: true), isTrue);
-      expect(kernelSupportsSeamless(KernelId.mpv, isWindows: false), isTrue);
+      expect(kernelSupportsSeamless(KernelId.mpv), isTrue);
     });
 
-    test('Windows 的 exo 通道即 MDK，支持第二播放器预热', () {
-      expect(kernelSupportsSeamless(KernelId.exo, isWindows: true), isTrue);
+    test('exo 通道全平台支持：Windows MDK 与 Android ExoPlayer 均可预热', () {
+      expect(kernelSupportsSeamless(KernelId.exo), isTrue);
     });
 
-    test('Android 官方 Exo 与 IJK 不支持，回落单实例过桥帧', () {
-      expect(kernelSupportsSeamless(KernelId.exo, isWindows: false), isFalse);
-      expect(kernelSupportsSeamless(KernelId.ijk, isWindows: true), isFalse);
+    test('仅 IJK 不支持，回落单实例过桥帧', () {
+      expect(kernelSupportsSeamless(KernelId.ijk), isFalse);
     });
 
     test('能力位默认关闭，显式声明才开启', () {

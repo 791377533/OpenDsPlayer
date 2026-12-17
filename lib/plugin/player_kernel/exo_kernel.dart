@@ -41,7 +41,7 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
 
   VideoPlayerController? _vc;
 
-  // ===== 双实例无缝换集（2026-12-17，Windows MDK = exo 通道）=====
+  // ===== 双实例无缝换集（2026-12-17，exo 通道全平台：Windows MDK / Android ExoPlayer）=====
   // 与 MPV 第二播放器同构：standby controller 提前 initialize 下一集，
   // 静音起播拿到首帧后 pause，不接 _onTick（事件不得污染当前集）。切集时
   // 原子换主备、视图换绑到已出画的纹理，旧 controller 延迟释放。
@@ -344,16 +344,15 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
       //（基类 setVolume，YouTube/B站系主流做法），本条目三内核一致
       // screenshot：MediaMetadataRetriever 抽帧（shot_service，基类
       // boundary 路径对外部纹理不可靠已弃）
-      // seamless：Windows 的 exo 通道由 fvp(MDK) 驱动，第二
-      // VideoPlayerController 可独立预热首帧；Android 官方 Exo 为控制内存
-      // 仍走单实例过桥帧（能力矩阵见 kernelSupportsSeamless）。
+      // seamless：exo 通道全平台支持双实例——Windows 由 fvp(MDK) 驱动、
+      // Android 为官方 ExoPlayer(Media3)，底层同为 VideoPlayerController，
+      // 第二实例可独立预热首帧（能力矩阵见 kernelSupportsSeamless）。
       KernelCapabilities(
         videoFit: true,
         netSpeed: true,
         playerVolume: true,
         screenshot: true,
-        seamless: kernelSupportsSeamless(KernelId.exo,
-            isWindows: PlatformUtils.isWindows),
+        seamless: kernelSupportsSeamless(KernelId.exo),
       );
 
   /// 最近一次播放的 headers（截图抽帧防盗链用）
@@ -402,7 +401,7 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
     }
   }
 
-  // ===== 双实例无缝换集（MDK/Windows exo 通道）=====
+  // ===== 双实例无缝换集（exo 通道：Windows MDK / Android ExoPlayer）=====
 
   @override
   Future<bool> prepareSeamlessNext(

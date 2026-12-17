@@ -135,8 +135,9 @@ List<Widget> buildPlayerSection(
       },
     ),
 
-    // 双实例无缝换集（MPV 与 Windows MDK 声明 seamless 能力）：预置第二
-    // 播放器提前 open 下一集停在首帧，切集原子交接、无黑屏；依赖「预载」开关。
+    // 双实例无缝换集（MPV 与 exo 通道全平台声明 seamless 能力：含 Windows
+    // MDK 与 Android ExoPlayer）：预置第二播放器提前 open 下一集停在首帧，
+    // 切集原子交接、无黑屏；依赖「预载」开关。IJK 不显示本开关。
     if (kernel.capabilities.seamless)
       SwitchListTile(
         dense: true,
