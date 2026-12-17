@@ -57,6 +57,29 @@ bool isSafePrimeUrl(String url) {
   return u.contains('/vp/');
 }
 
+/// 预载队列扫到「已缓存」的下一集时是否仍要预热第二播放器。
+///
+/// 无缝预热曾绑在「本轮要解析」上，缓存命中后被跳过，导致连播只命中一次。
+/// 队列命中缓存的下一集必须照常预热。
+bool shouldPrimeCachedNext({
+  required bool isNextEpisode,
+  required bool hasResult,
+}) =>
+    isNextEpisode && hasResult;
+
+/// 已预置实例能否直接复用。
+///
+/// 同一集 key 的 URL 会在字节缓存落地后从插件网关直链切成 /vp/ 回环，
+/// 只比 key 会复用过期源——必须把实际播放 URL 一并比对。
+bool canReuseStandby({
+  required bool ready,
+  required String? standbyKey,
+  required String? standbySource,
+  required String key,
+  required String source,
+}) =>
+    ready && standbyKey == key && standbySource == source;
+
 /// 内核切换后是否应重建预热。
 ///
 /// 切内核会 teardown 丢弃 standby；若不主动重建，之后每次切集都没有

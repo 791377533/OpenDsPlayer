@@ -821,6 +821,17 @@ class DetailController extends GetxController {
           final k = '$lineIdx:$ep';
           if (_prefetching.contains(k)) continue;
           final cached = _prefetched[k];
+          // 无缝预热不依附「本轮是否要解析/下载」：下一集即使早已缓存，
+          // 也必须在播放当前集期间预置到第二播放器。旧实现只在
+          // _prefetchOne 真正解析下一集时预热，预载队列一旦跑在播放前面，
+          // 后续集全部命中缓存被跳过，committed 永远为 0（真机实锤）。
+          // 内核侧对同 key+同源幂等，重复触发零开销。
+          if (shouldPrimeCachedNext(
+            isNextEpisode: ep == episodeIndex.value + 1,
+            hasResult: cached != null,
+          )) {
+            unawaited(_primeSeamlessNext(k, cached!));
+          }
           if (cached == null) {
             // 尚未解析 → 需要预取
             key = k;

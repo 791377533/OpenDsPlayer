@@ -142,6 +142,86 @@ void main() {
     });
   });
 
+  group('shouldPrimeCachedNext', () {
+    test('下一集已缓存仍要预热（只命中一次的根修）', () {
+      expect(
+        shouldPrimeCachedNext(isNextEpisode: true, hasResult: true),
+        isTrue,
+      );
+    });
+
+    test('非下一集不预热', () {
+      expect(
+        shouldPrimeCachedNext(isNextEpisode: false, hasResult: true),
+        isFalse,
+      );
+    });
+
+    test('没有解析结果不预热', () {
+      expect(
+        shouldPrimeCachedNext(isNextEpisode: true, hasResult: false),
+        isFalse,
+      );
+    });
+  });
+
+  group('canReuseStandby', () {
+    const key = '0:20';
+    const source = 'http://127.0.0.1:8080/vp/abc';
+
+    test('同集同源就绪可复用（队列重复触发零开销）', () {
+      expect(
+        canReuseStandby(
+          ready: true,
+          standbyKey: key,
+          standbySource: source,
+          key: key,
+          source: source,
+        ),
+        isTrue,
+      );
+    });
+
+    test('未就绪不可复用', () {
+      expect(
+        canReuseStandby(
+          ready: false,
+          standbyKey: key,
+          standbySource: source,
+          key: key,
+          source: source,
+        ),
+        isFalse,
+      );
+    });
+
+    test('换集不可复用', () {
+      expect(
+        canReuseStandby(
+          ready: true,
+          standbyKey: key,
+          standbySource: source,
+          key: '0:21',
+          source: source,
+        ),
+        isFalse,
+      );
+    });
+
+    test('同集但缓存落地后 URL 变化必须重预热', () {
+      expect(
+        canReuseStandby(
+          ready: true,
+          standbyKey: key,
+          standbySource: 'http://127.0.0.1:10010/hg.mp4?vid=1',
+          key: key,
+          source: source,
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('shouldReprimeAfterSwitch', () {
     test('三条件全真才重建预热', () {
       expect(

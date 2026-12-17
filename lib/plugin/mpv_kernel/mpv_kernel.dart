@@ -117,6 +117,9 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
   VideoController? _standbyController;
   DataSource? _standbyDataSource;
   String? _standbyKey;
+  /// 预置实例的实际播放 URL：缓存落地后同一 key 会从网关直链切到 /vp/，
+  /// 此时必须丢弃旧实例重新预热，否则交接后播到的是过期源。
+  String? _standbySource;
   bool _standbyReady = false;
   Timer? _standbyTtl;
   /// 预载串行锁：宿主补集队列可能连续触发，第二实例同一时刻只保留一个。
@@ -929,8 +932,16 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     required Map<String, String> httpHeaders,
     required double speed,
   }) async {
-    // 已就绪同一集：幂等返回；已就绪其它集：丢弃重来
-    if (_standbyReady && _standbyKey == key) return true;
+    // 已就绪同一集且同源：幂等返回；换集或缓存 URL 变化：丢弃重来
+    if (canReuseStandby(
+      ready: _standbyReady,
+      standbyKey: _standbyKey,
+      standbySource: _standbySource,
+      key: key,
+      source: dataSource.videoSource,
+    )) {
+      return true;
+    }
     _discardStandby();
     if (_refCount == 0 || _mpv == null) return false;
     try {
@@ -998,6 +1009,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
       _standbyController = pair.controller;
       _standbyDataSource = dataSource;
       _standbyKey = key;
+      _standbySource = dataSource.videoSource;
       _standbyReady = true;
       // 保活上限：长时间不切集（如用户停在当前集）则释放，避免两路解码常驻
       _standbyTtl?.cancel();
@@ -1026,6 +1038,9 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
         _standbyKey != key ||
         _standby == null ||
         _standbyController == null) {
+      // 未命中留痕：真机排查 prepared 有/committed 0 的关键依据
+      PlayDiag.event('seamless.commit.miss',
+          'key=$key ready=$_standbyReady standby=$_standbyKey seek=$seekSeconds');
       return false;
     }
     _standbyTtl?.cancel();
@@ -1106,6 +1121,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     _standby = null;
     _standbyController = null;
     _standbyDataSource = null;
+    _standbySource = null;
     _standbyKey = null;
     _standbyReady = false;
     PlayDiag.event('seamless.committed', 'key=$key');
@@ -1122,6 +1138,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     _standby = null;
     _standbyController = null;
     _standbyDataSource = null;
+    _standbySource = null;
     _standbyKey = null;
     _standbyReady = false;
     PlayerDisposeGuard.dispose(player);
