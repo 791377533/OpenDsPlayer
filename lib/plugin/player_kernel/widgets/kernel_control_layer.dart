@@ -13,6 +13,7 @@ import 'package:ds_player/plugin/player_kernel/widgets/kernel_bottom_bar.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_icons.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_info_overlay.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_progress_bar.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/persistent_bottom_bar.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_top_bar.dart';
 import 'package:ds_player/services/subtitle/external_sub_controller.dart';
@@ -725,6 +726,22 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
                 title: widget.title,
                 active: isActive,
                 controlsVisible: widget.kernel.showControls.value,
+              );
+            }),
+          ),
+          // 屏底常驻进度条（2026-12-17）：贴画面最底的一条细进度条，控制栏
+          // 隐藏时仍常驻显示（开关 Pref.persistentBottomBar）。与常驻屏显
+          // 同一套单一活层判定，避免内嵌/全屏两层叠画；可拖动 seek。
+          Positioned.fill(
+            child: Obx(() {
+              final isFsScope = widget.uiScope.endsWith('_fs');
+              final fs = widget.kernel.isFullScreen.value;
+              final isActive = isFsScope ? fs : !fs;
+              return PersistentBottomBar(
+                kernel: widget.kernel,
+                active: isActive,
+                headSkip: widget.headSkip,
+                tailSkip: widget.tailSkip,
               );
             }),
           ),

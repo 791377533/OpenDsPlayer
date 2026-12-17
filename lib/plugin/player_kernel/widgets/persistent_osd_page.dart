@@ -132,6 +132,18 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
                     ],
                   ),
           ),
+          SwitchListTile(
+            dense: true,
+            title: const Text('屏底进度条', style: TextStyle(fontSize: 14)),
+            subtitle: const Text(
+              '控制栏隐藏时，画面最底部仍常驻一条进度条（可拖动）',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            value: Pref.persistentBottomBar,
+            onChanged: (v) {
+              setState(() => Pref.persistentBottomBar = v);
+            },
+          ),
           ListTile(
             dense: true,
             title: const Text('文字大小', style: TextStyle(fontSize: 14)),

@@ -326,6 +326,8 @@ abstract final class SettingBoxKey {
   static const String persistentOsdFontSize = 'persistentOsdFontSize';
   /// 常驻屏显六项排序（`List<String>`，元素为 PersistentOsdKey；空=默认序）
   static const String persistentOsdOrder = 'persistentOsdOrder';
+  /// 屏底常驻进度条开关（控制栏隐藏时仍在画面最底部显示细进度条）
+  static const String persistentBottomBar = 'persistentBottomBar';
   // 双内核
   static const String playerKernel = 'playerKernel';
   /// 播放失败自动切换内核（Exo 起播失败/超时静默换 MPV + 会话记忆快路径；

@@ -994,6 +994,13 @@ abstract final class Pref {
   static set persistentOsdOrder(List<String> order) =>
       _setting.put(SettingBoxKey.persistentOsdOrder, order);
 
+  /// 屏底常驻进度条：默认关，不影响存量用户画面。
+  static bool get persistentBottomBar =>
+      _setting.get(SettingBoxKey.persistentBottomBar, defaultValue: false);
+
+  static set persistentBottomBar(bool value) =>
+      _setting.put(SettingBoxKey.persistentBottomBar, value);
+
   static bool get enableShowDanmaku =>
       _setting.get(SettingBoxKey.enableShowDanmaku, defaultValue: true);
 
