@@ -35,6 +35,40 @@ bool shouldCommitSeamless({
     preparedKey != null &&
     preparedKey == targetKey;
 
+/// 续播场景是否允许无缝交接。
+///
+/// 旧实现只在 seek<=0 时传 key，导致「恢复上次进度」的切集永远回落
+/// setDataSource（黑屏）。实际上双实例交接后可以对新 player 直接 seek，
+/// 无需重新 open，所以续播同样能无缝——只要把目标秒数带进 commit。
+/// 这里仅收口开关语义：无进度(0)与有进度都允许，否定的是「不确定进度」
+/// 的调用方（传 null）。
+bool canCommitWithSeek(int? seekSeconds) => seekSeconds != null && seekSeconds >= 0;
+
+/// 预热 URL 是否安全（不会与本集抢本地插件网关）。
+///
+/// 真机日志实证：红果(PY)源的第二播放器若直接 open 网关直链
+/// (`127.0.0.1:10010/hg.mp4`)，会与本集解析/缓存下载抢同一个本地网关，
+/// 20s「引擎调用超时」与 ffmpeg -138 随之而来。只有已落到本机字节缓存
+///（`/vp/` 回环读盘，零网关压力）或真正的外部直链才适合预热。
+bool isSafePrimeUrl(String url) {
+  final u = url.toLowerCase();
+  if (!u.contains('127.0.0.1') && !u.contains('localhost')) return true;
+  // 本机回环里，只有字节缓存代理（/vp/）是安全的；插件网关直链不安全
+  return u.contains('/vp/');
+}
+
+/// 内核切换后是否应重建预热。
+///
+/// 切内核会 teardown 丢弃 standby；若不主动重建，之后每次切集都没有
+/// 预置实例可用，无缝形同虚设（真机日志实证：prepared 有、committed 无）。
+/// 换源/乱跳集的 key 变化也走同一重建路径。
+bool shouldReprimeAfterSwitch({
+  required bool seamlessSupported,
+  required bool seamlessEnabled,
+  required bool preloadEnabled,
+}) =>
+    seamlessSupported && seamlessEnabled && preloadEnabled;
+
 /// 预载实例首帧等待超时：超时则放弃无缝，回落单实例过桥帧。
 const Duration kSeamlessPrimeTimeout = Duration(seconds: 8);
 

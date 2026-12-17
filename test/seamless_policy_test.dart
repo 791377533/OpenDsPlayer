@@ -110,6 +110,73 @@ void main() {
     });
   });
 
+  group('canCommitWithSeek', () {
+    test('从头起播可交接', () {
+      expect(canCommitWithSeek(0), isTrue);
+    });
+
+    test('续播进度可交接（真机日志：续播此前永不命中）', () {
+      expect(canCommitWithSeek(90), isTrue);
+    });
+
+    test('未知进度(null)不交接', () {
+      expect(canCommitWithSeek(null), isFalse);
+    });
+  });
+
+  group('isSafePrimeUrl', () {
+    test('外部直链安全', () {
+      expect(isSafePrimeUrl('https://cdn.example.com/a.mp4'), isTrue);
+    });
+
+    test('本机字节缓存代理安全', () {
+      expect(isSafePrimeUrl('http://127.0.0.1:8080/vp/abc'), isTrue);
+    });
+
+    test('本地插件网关直链不安全（会与解析抢连接）', () {
+      expect(
+        isSafePrimeUrl('http://127.0.0.1:10010/hg.mp4?vid=1'),
+        isFalse,
+      );
+      expect(isSafePrimeUrl('http://localhost:9999/hg.mp4'), isFalse);
+    });
+  });
+
+  group('shouldReprimeAfterSwitch', () {
+    test('三条件全真才重建预热', () {
+      expect(
+        shouldReprimeAfterSwitch(
+          seamlessSupported: true,
+          seamlessEnabled: true,
+          preloadEnabled: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('内核不支持不重建', () {
+      expect(
+        shouldReprimeAfterSwitch(
+          seamlessSupported: false,
+          seamlessEnabled: true,
+          preloadEnabled: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('开关关闭不重建', () {
+      expect(
+        shouldReprimeAfterSwitch(
+          seamlessSupported: true,
+          seamlessEnabled: false,
+          preloadEnabled: true,
+        ),
+        isFalse,
+      );
+    });
+  });
+
   test('超时与保活常量合理', () {
     expect(kSeamlessPrimeTimeout.inSeconds, greaterThan(0));
     expect(kSeamlessPreparedTtl, greaterThan(kSeamlessPrimeTimeout));

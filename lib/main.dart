@@ -30,6 +30,7 @@ import 'package:ds_player/services/music/music_media_handler.dart';
 import 'package:ds_player/pages/music/music_overlay_host.dart';
 import 'package:ds_player/services/media/novel_download_service.dart';
 import 'package:ds_player/services/player/audio_session.dart';
+import 'package:ds_player/services/player/player_dispose_guard.dart';
 import 'package:ds_player/services/cast/cast_service.dart';
 import 'package:ds_player/services/automation/desktop_tray.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
@@ -163,6 +164,13 @@ void main() {
   // 初始化）二次炸——原始异常被掩盖且 await 链断裂 runApp 未达 = 白屏
   // 挂死。LogBus 不可用时降级 _fatalLog 直出
   runZonedGuarded<void>(_bootstrap, (e, s) {
+    // media_kit dispose 竞态（双实例换集放大）：native 事件循环在网络错误
+    // 风暴中仍往已 close 的 errorController.add()，抛 StateError 逃逸到 zone。
+    // 这是良性尾声，吞掉避免整 App 崩溃；其它异常照常走 crash 通道。
+    if (PlayerDisposeGuard.isClosedStreamRace(e)) {
+      debugPrint('[DSDEBUG] 忽略 media_kit close 竞态: $e');
+      return;
+    }
     try {
       LogBus.instance.log(
         LogLevel.error,

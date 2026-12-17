@@ -288,7 +288,39 @@ class DetailController extends GetxController {
         ? await _createKernelFor(result)
         : await createKernel();
     player = fresh;
+    // 切内核重建后 standby 已被 teardown 丢弃；若下一集解析结果已在手，
+    // 立即重建预热——否则无缝在整段切内核播放中永不命中（真机日志实证：
+    // prepared 有、committed 0）。预热走内存缓存，命中即零网络开销。
+    if (shouldReprimeAfterSwitch(
+      seamlessSupported: fresh.capabilities.seamless,
+      seamlessEnabled: Pref.seamlessPlayback,
+      preloadEnabled: Pref.preloadNextEpisode,
+    )) {
+      _reprimeSeamlessOnFreshKernel(fresh);
+    }
     return fresh;
+  }
+
+  /// 新内核就绪后从已解析缓存重建无缝预热（不阻塞起播）。
+  Future<void> _reprimeSeamlessOnFreshKernel(PlayerKernel fresh) async {
+    if (_closed) return;
+    final nextEp = episodeIndex.value + 1;
+    final key = '${lineIndex.value}:$nextEp';
+    final cached = _prefetched[key];
+    if (cached == null) return;
+    try {
+      final effective = await _usePreloadedResult(cached);
+      final playUrl = qualityUrlOf(effective);
+      if (!isSafePrimeUrl(playUrl)) return;
+      await fresh.prepareSeamlessNext(
+        NetworkSource(videoSource: playUrl),
+        key: key,
+        httpHeaders: effective.headers,
+        speed: fresh.basePlaybackSpeed,
+      );
+    } catch (_) {
+      // 重建失败静默：回落单实例过桥帧
+    }
   }
 
   /// 按播放产物预判内核（Web 源设计 §14.5「DASH 选核」）：DASH MPD（.mpd，
@@ -900,6 +932,10 @@ class DetailController extends GetxController {
     try {
       final effective = await _usePreloadedResult(result);
       final playUrl = qualityUrlOf(effective);
+      // 不对本地插件网关预热：第二实例会持续占着网关与本集解析/缓存抢连接，
+      // 正是 20s 超时与 -138 断连的放大器（真机日志实证）。只缓存命中（/vp/）
+      // 或外部直链才预热；字节缓存稍后就绪时预载队列会再触发一次。
+      if (!isSafePrimeUrl(playUrl)) return;
       await plPlayer.prepareSeamlessNext(
         NetworkSource(videoSource: playUrl),
         key: key,
@@ -1270,9 +1306,10 @@ class DetailController extends GetxController {
           qualityUrlOf(effective),
           effective.headers,
           seekSeconds: keepPosition ? plPlayer.position.value : seekSeconds,
-          // 无缝交接 key：仅从头起播（seek<=0）才允许命中，续播进度必须
-          // 走 setDataSource 的 seekTo，否则会丢进度。
-          seamlessKey: seekSeconds <= 0 && !keepPosition ? '$line:$episode' : null,
+          // 无缝交接 key：续播同样命中（commit 后对新实例直接 seek，无需
+          // open，不黑屏、不丢进度）。仅 keepPosition（换面/切轨保进度）
+          // 不传——那是同源重载，不该跳到预置的其它实例。
+          seamlessKey: !keepPosition ? '$line:$episode' : null,
         );
         Audit.log('play.start',
             target: '${site.name}·${vod.vodName} ${ep.name}',
@@ -2559,11 +2596,13 @@ class DetailController extends GetxController {
       unawaited(autoLoadProtocolSubs());
     }
 
-    final committed = seamlessKey != null
+    final committed = seamlessKey != null &&
+            canCommitWithSeek(seekSeconds)
         ? await plPlayer.commitSeamlessNext(
             key: seamlessKey,
             autoplay: autoplay,
             speed: effectiveSpeed,
+            seekSeconds: seekSeconds > 0 ? seekSeconds : 0,
           )
         : false;
 

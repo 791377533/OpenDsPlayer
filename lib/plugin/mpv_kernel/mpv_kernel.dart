@@ -1,4 +1,4 @@
-import 'dart:async' show Completer, StreamSubscription, Timer, unawaited;
+import 'dart:async' show Completer, StreamSubscription, Timer;
 import 'dart:convert' show utf8;
 import 'package:path/path.dart' as path;
 import 'dart:ui' show Image;
@@ -22,6 +22,7 @@ import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/log/log_settings.dart';
+import 'package:ds_player/services/player/player_dispose_guard.dart';
 import 'package:ds_player/services/player/seamless_policy.dart';
 import 'package:ds_player/services/player/switch_overlay_policy.dart';
 import 'package:ds_player/services/subtitle/sub_entry.dart';
@@ -989,7 +990,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
       }
       if (_refCount == 0) {
         // 加载飞行中宿主已退出：弃用实例
-        unawaited(player.dispose());
+        PlayerDisposeGuard.dispose(player);
         return false;
       }
 
@@ -1019,6 +1020,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     required String key,
     bool autoplay = true,
     double speed = 1.0,
+    int seekSeconds = 0,
   }) async {
     if (!_standbyReady ||
         _standbyKey != key ||
@@ -1075,16 +1077,29 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
 
     // 旧实例延迟释放：须等视图层换绑完成（下一帧），否则正在显示的旧纹理
     // 被 dispose 会闪一下；给一帧时间让 SimpleVideo 切到新 controller。
-    Future<void>.delayed(const Duration(milliseconds: 120), () async {
-      await oldPlayer?.dispose();
-    });
+    // 走安全释放守卫：幂等 + 吞掉 media_kit 的 close 竞态（真机 -138 风暴实证）。
     // oldController 随 oldPlayer.dispose 由 media_kit 的 release 回调统一清理
     // （NativeVideoController 在 player.release 注册了 _dispose），不重复 dispose。
+    if (oldPlayer != null) {
+      Future<void>.delayed(const Duration(milliseconds: 120), () {
+        PlayerDisposeGuard.dispose(oldPlayer);
+      });
+    }
 
     if (autoplay) {
       await play();
     } else {
       await pause(notify: false);
+    }
+    // 续播：交接后直接对新 player seek，无需重新 open（黑屏根因）。
+    // seek 到首帧已渲染的纹理不会闪黑；play() 已启动，seek 立即生效。
+    if (seekSeconds > 0) {
+      try {
+        await newPlayer.seek(Duration(seconds: seekSeconds));
+        position.value = seekSeconds;
+      } catch (_) {
+        // seek 失败不影响已交接的新集（从头播），不做降级 open
+      }
     }
 
     // 清空预置槽位（ownership 已转给主实例）
@@ -1109,7 +1124,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     _standbyDataSource = null;
     _standbyKey = null;
     _standbyReady = false;
-    if (player != null) unawaited(player.dispose());
+    PlayerDisposeGuard.dispose(player);
   }
 
   /// 设置速率但不改用户偏好记录（交接内部用）
@@ -1158,7 +1173,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
     _mpvUa = null;
     _mpvReferer = null;
     _videoW = _videoH = 0;
-    unawaited(mpv?.dispose());
+    PlayerDisposeGuard.dispose(mpv);
     kernelCommonDispose();
     _instance = null;
     onClose();

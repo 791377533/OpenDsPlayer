@@ -220,6 +220,7 @@ abstract class PlayerKernel extends GetxController {
     required String key,
     bool autoplay = true,
     double speed = 1.0,
+    int seekSeconds = 0,
   }) async =>
       false;
 
