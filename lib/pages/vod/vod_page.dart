@@ -12,6 +12,7 @@ import 'package:ds_player/pages/shared/filter_panel.dart';
 import 'package:ds_player/pages/shared/site_picker_sheet.dart';
 import 'package:ds_player/common/widgets/source_icon.dart';
 import 'package:ds_player/common/widgets/states.dart';
+import 'package:ds_player/common/widgets/ui_icon.dart';
 import 'package:ds_player/pages/shared/file_browser_content.dart';
 import 'package:ds_player/pages/shared/vod_entry.dart';
 import 'package:ds_player/pages/action/self_search_page.dart';
@@ -439,17 +440,20 @@ class _VodPageState extends State<VodPage> {
             Icons.grid_view_outlined,
             '布局',
             _pickCardLayout,
+            uiIcon: 'grid_view',
           ),
           _headerBtn(
             Icons.search,
             '搜索',
             () => _navDebored(() => Get.toNamed(Routes.search)),
+            uiIcon: 'search',
           ),
           // 全局动作入口（内置动作 + 各源 more.actions 聚合）
           _headerBtn(
             Icons.bolt_outlined,
             '动作',
             () => showGlobalActions(context),
+            uiIcon: 'bolt',
           ),
           // 推送入口（docs/ui/VOD-PUSH-ENTRY-DESIGN.md）：仅配置了 push_agent
           // 源时显示。必须先读 sites.length 注册 Obx 依赖——firstWhereOrNull
@@ -460,16 +464,19 @@ class _VodPageState extends State<VodPage> {
               Icons.send_outlined,
               '推送',
               () => showPushSheet(context),
+              uiIcon: 'push',
             ),
           _headerBtn(
             Icons.favorite_border,
             '收藏',
             () => _navDebored(_openFavorite),
+            uiIcon: 'favorite',
           ),
           _headerBtn(
             Icons.history,
             '历史',
             () => _navDebored(_openHistory),
+            uiIcon: 'history',
           ),
         ],
       );
@@ -512,7 +519,8 @@ class _VodPageState extends State<VodPage> {
     SmartDialog.showToast('已切换「${picked.label}」布局');
   }
 
-  Widget _headerBtn(IconData icon, String tooltip, VoidCallback onTap) {
+  Widget _headerBtn(IconData icon, String tooltip, VoidCallback onTap,
+      {String? uiIcon}) {
     // DsFocusBox：裸 IconButton 无焦点描边（只有 26% 底衬，浅背景不可辨
     // ——2026-09-27 用户实锤），TV 补焦点色描边+光晕+OK 激活
     return DsFocusBox(
@@ -527,7 +535,12 @@ class _VodPageState extends State<VodPage> {
         color: AppColors.text2,
         constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
         padding: EdgeInsets.zero,
-        icon: Icon(icon),
+        // 1.3.4 彩色图标优先：传了 uiIcon 就用图片资源（缺图回退 icon）；
+        // 未传（如筛选）保持原 Material 矢量图标。
+        icon: uiIcon != null
+            ? UiIcon(uiIcon,
+                size: 20, color: AppColors.text2, fallback: icon)
+            : Icon(icon),
         onPressed: onTap,
       ),
     );

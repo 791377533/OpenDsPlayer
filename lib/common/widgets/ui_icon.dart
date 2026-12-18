@@ -53,6 +53,13 @@ const Set<String> kTintedByName = {
   'add', 'delete', 'edit', 'radio_button_unchecked', 'drag_indicator',
 };
 
+/// 点播页顶栏已迁移到 1.3.4 图片图标的名字（2026-12-18 用户诉求「点播里
+/// 这几个没换过来」）。逐项须在 [isUiIconName] 白名单内，供测试校验顶栏
+/// 图标全部换成 1.3.4 资源、无遗漏。
+const List<String> kVodHeaderUiIcons = [
+  'grid_view', 'search', 'bolt', 'favorite', 'history', 'push',
+];
+
 /// 彩色图片图标。
 ///
 /// [name] 为 ui_icons 文件名（不含扩展）；[size] 逻辑像素（默认 24）。
