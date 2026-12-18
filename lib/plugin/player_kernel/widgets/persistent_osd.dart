@@ -220,12 +220,13 @@ class _PersistentOsdState extends State<PersistentOsd> {
                   top:
                       entry.key == OsdPosition.topLeft ||
                           entry.key == OsdPosition.topRight
-                      ? 4
+                      ? OsdPosition.topInset
                       : null,
                   bottom:
                       entry.key == OsdPosition.bottomLeft ||
                           entry.key == OsdPosition.bottomRight
-                      ? 4
+                      // 底部两角上移一行（避开贴底进度条），行数随字号自适应
+                      ? OsdPosition.bottomInset(Pref.persistentOsdFontSize)
                       : null,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,

@@ -3,6 +3,7 @@ import 'package:ds_player/common/constants.dart';
 import 'package:ds_player/main.dart' show MyApp;
 import 'package:ds_player/models/common/theme/theme_color_type.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
+import 'package:ds_player/common/widgets/ui_icon.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
@@ -841,7 +842,13 @@ class _ProfilePageState extends State<ProfilePage> {
   /// 数据三连：收藏/历史/源 实时计数（收藏/历史 = 服务 RxMap 长度，
   /// 源 = SiteController 合成视图数量），点击直达对应页
   Widget _buildStats(Color numberColor, Color labelColor, Color splash) {
-    Widget stat(String value, String label, VoidCallback onTap, {String? sub}) {
+    Widget stat(
+      String value,
+      String label,
+      VoidCallback onTap, {
+      String? sub,
+      String? icon,
+    }) {
       return Expanded(
         // TV：数据三连（DsFocusBox 补焦点视觉）
         child: DsFocusBox(
@@ -855,6 +862,11 @@ class _ProfilePageState extends State<ProfilePage> {
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Column(
                 children: [
+                  // 1.3.4 彩色图标（收藏红心/历史时钟/源地球），尺寸随图标缩放
+                  if (icon != null) ...[
+                    UiIcon(icon, size: 22, tinted: false),
+                    const SizedBox(height: 2),
+                  ],
                   Text(
                     value,
                     style: TextStyle(
@@ -903,12 +915,15 @@ class _ProfilePageState extends State<ProfilePage> {
       final counts = SiteController.to.siteCounts;
       return Row(
         children: [
-          stat(_fmtCount(favCount), '收藏', () => Get.toNamed(Routes.favorite)),
-          stat(_fmtCount(hisCount), '历史', () => Get.toNamed(Routes.history)),
+          stat(_fmtCount(favCount), '收藏', () => Get.toNamed(Routes.favorite),
+              icon: 'favorite'),
+          stat(_fmtCount(hisCount), '历史', () => Get.toNamed(Routes.history),
+              icon: 'history'),
           stat(
             _fmtCount(SiteController.to.sites.length),
             '源',
             _openSourceManage,
+            icon: 'language',
             sub: '在线${counts.online} 手动${counts.manual} 本地${counts.local}',
           ),
         ],

@@ -34,6 +34,14 @@ abstract final class OsdPosition {
   static const topRight = 'topRight';
   static const bottomRight = 'bottomRight';
 
+  /// 顶部两角距顶内边距（贴边，保持原样）。
+  static const double topInset = 4;
+
+  /// 底部两角距底内边距：比顶部多让出「一行」，让左下进度/右下倍速
+  /// 从紧贴底边上移一行，并避开屏底常驻进度条（高 14px）。
+  /// 行数随字号自适应（字号越大让位越多，避免大字压进度条）。
+  static double bottomInset(int fontSize) => (fontSize + 8).toDouble();
+
   /// 点击红字的切换顺序（用户指定：左下 → 左上 → 右上 → 右下）
   static const List<String> cycle = [
     bottomLeft,

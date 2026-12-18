@@ -14,6 +14,7 @@ import 'package:ds_player/common/widgets/dialog_actions.dart';
 import 'package:ds_player/common/widgets/pill_button.dart';
 import 'package:ds_player/common/widgets/rating_badge.dart';
 import 'package:ds_player/common/widgets/states.dart';
+import 'package:ds_player/common/widgets/ui_icon.dart';
 import 'package:ds_player/common/t4_image.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
@@ -1220,12 +1221,17 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               switchOutCurve: Curves.easeIn,
               transitionBuilder: (child, anim) =>
                   ScaleTransition(scale: anim, child: child),
-              child: Icon(
-                fav ? Icons.favorite : Icons.favorite_border,
-                key: ValueKey<bool>(fav),
-                size: 14,
-                color: fav ? Colors.white : AppColors.gold,
-              ),
+              // 1.3.4 彩色红心：选中态用真实红心原图；未选中态保留描边矢量，
+              // 避免实心红心在「未收藏」时造成状态误读。
+              child: fav
+                  ? const UiIcon('favorite', size: 15, tinted: false,
+                      key: ValueKey<bool>(true))
+                  : Icon(
+                      Icons.favorite_border,
+                      size: 14,
+                      color: AppColors.gold,
+                      key: const ValueKey<bool>(false),
+                    ),
             ),
           ),
         ),

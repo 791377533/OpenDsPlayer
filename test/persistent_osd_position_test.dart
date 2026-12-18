@@ -25,6 +25,16 @@ void main() {
       expect(OsdPosition.label(OsdPosition.bottomRight), '右下');
     });
 
+    test('底部两角上移一行：内边距比顶部大且随字号自适应', () {
+      // 顶部贴边保持 4；底部让出「一行」(字号 + 8)，默认字号 12 → 20
+      expect(OsdPosition.topInset, 4);
+      expect(OsdPosition.bottomInset(12), 20);
+      expect(OsdPosition.bottomInset(12), greaterThan(OsdPosition.topInset));
+      // 字号越大让位越多，避免大字压到贴底进度条（高 14）
+      expect(OsdPosition.bottomInset(24), greaterThan(OsdPosition.bottomInset(12)));
+      expect(OsdPosition.bottomInset(8), greaterThanOrEqualTo(14));
+    });
+
     test('旧用户无偏好时按默认四角分配，坏值回落该项默认', () {
       final resolved = OsdPosition.resolve(const {});
       expect(resolved.length, 6);
