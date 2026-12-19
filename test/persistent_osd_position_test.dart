@@ -31,8 +31,18 @@ void main() {
       expect(OsdPosition.bottomInset(12), 20);
       expect(OsdPosition.bottomInset(12), greaterThan(OsdPosition.topInset));
       // 字号越大让位越多，避免大字压到贴底进度条（高 14）
-      expect(OsdPosition.bottomInset(24), greaterThan(OsdPosition.bottomInset(12)));
+      expect(
+        OsdPosition.bottomInset(24),
+        greaterThan(OsdPosition.bottomInset(12)),
+      );
       expect(OsdPosition.bottomInset(8), greaterThanOrEqualTo(14));
+    });
+
+    test('手机横屏时隐藏设置页说明文字（纯函数宽高判定）', () {
+      // 横屏：宽 > 高 → 隐藏说明；竖屏：高 > 宽 → 保留说明
+      expect(OsdPosition.hideHintInLandscape(1080, 540), isTrue);
+      expect(OsdPosition.hideHintInLandscape(540, 1080), isFalse);
+      expect(OsdPosition.hideHintInLandscape(800, 800), isFalse);
     });
 
     test('旧用户无偏好时按默认四角分配，坏值回落该项默认', () {

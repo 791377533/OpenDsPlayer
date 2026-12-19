@@ -7,8 +7,19 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('收藏/历史/源 三个 1.3.4 彩色图标资源存在于 asset bundle', (tester) async {
+  testWidgets('核心 1.3.4 彩色图标资源存在于 asset bundle', (tester) async {
     for (final name in ['favorite', 'history', 'language']) {
+      final data = await rootBundle.load('$kUiIconAssetPrefix$name.png');
+      expect(data.lengthInBytes, greaterThan(0), reason: '$name 图标为空');
+    }
+  });
+
+  testWidgets('1.36 新增图标（本版用到）资源存在于 asset bundle', (tester) async {
+    // 搜索/历史/收藏/点播页本版实际引用的新图标，防止 pubspec 漏打包白图。
+    for (final name in [
+      'filter', 'sort', 'view_list', 'search', 'delete', 'close',
+      'grid_view', 'push', 'bolt',
+    ]) {
       final data = await rootBundle.load('$kUiIconAssetPrefix$name.png');
       expect(data.lengthInBytes, greaterThan(0), reason: '$name 图标为空');
     }

@@ -6,7 +6,9 @@ import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
 import 'package:ds_player/services/follow_update_service.dart';
 import 'package:ds_player/services/webdav_sync_service.dart';
 import 'package:ds_player/pages/common/scope_args.dart';
+import 'package:ds_player/pages/common/list_search.dart';
 import 'package:ds_player/common/widgets/states.dart';
+import 'package:ds_player/common/widgets/ui_icon.dart';
 import 'package:ds_player/common/widgets/vod_card.dart'
     show VodCardLayout, vodCardLayoutFromPref;
 import 'package:ds_player/common/widgets/vod_grid.dart';
@@ -34,6 +36,11 @@ class _FavoritePageState extends State<FavoritePage>
   final FollowUpdateService follow = Get.find<FollowUpdateService>();
   final WebDavSyncService webdav = Get.find<WebDavSyncService>();
   Worker? _shellWorker;
+
+  /// 页内搜索（2026-12-18）：顶栏放大镜展开输入框，按片名过滤本页列表。
+  final TextEditingController _searchController = TextEditingController();
+  final RxString _searchQuery = ''.obs;
+  bool _searchOpen = false;
 
   @override
   String get scopeFullRoute => Routes.favorite;
@@ -71,7 +78,53 @@ class _FavoritePageState extends State<FavoritePage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _shellWorker?.dispose();
+    _searchController.dispose();
     super.dispose();
+  }
+
+  /// 顶栏放大镜：展开/收起页内搜索框；收起时清空关键字。
+  void _toggleSearch() {
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) {
+        _searchController.clear();
+        _searchQuery.value = '';
+      }
+    });
+  }
+
+  /// AppBar bottom 的页内搜索栏：1.36 放大镜风格 + 清除按钮。
+  PreferredSizeWidget _buildSearchBar() {
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(52),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: TextField(
+          controller: _searchController,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: '搜索我的收藏（片名）',
+            prefixIcon: const UiIcon(
+              'search',
+              size: 16,
+              fallback: Icons.search,
+            ),
+            suffixIcon: IconButton(
+              tooltip: '清除',
+              icon: const UiIcon('close', size: 16, fallback: Icons.close),
+              onPressed: () {
+                _searchController.clear();
+                _searchQuery.value = '';
+              },
+            ),
+            isDense: true,
+            border: const OutlineInputBorder(),
+            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          ),
+          onChanged: (v) => _searchQuery.value = v,
+        ),
+      ),
+    );
   }
 
   @override
@@ -79,8 +132,7 @@ class _FavoritePageState extends State<FavoritePage>
     if (state == AppLifecycleState.resumed && mounted) _runCheck();
   }
 
-  Future<void> _runCheck({bool force = false}) =>
-      follow.checkAll(force: force);
+  Future<void> _runCheck({bool force = false}) => follow.checkAll(force: force);
 
   /// 自动同步：仅在设置里开启且已配置时执行，失败静默（手动按钮可重试）
   Future<void> _autoSyncOnce() async {
@@ -126,8 +178,7 @@ class _FavoritePageState extends State<FavoritePage>
     );
     var auto = Pref.webdavAutoSync;
     final last = webdav.lastSyncAt;
-    final lastText =
-        last == null ? '' : last.toString().substring(0, 16);
+    final lastText = last == null ? '' : last.toString().substring(0, 16);
 
     final saved = await showDialog<bool>(
       context: context,
@@ -263,29 +314,30 @@ class _FavoritePageState extends State<FavoritePage>
     if (info == null) return card;
     final cs = Theme.of(context).colorScheme;
     final updated = info.hasUpdate;
-    final playableLabel =
-        info.playable > 0 ? '当前源可播至 ${info.playable} 集' : null;
+    final playableLabel = info.playable > 0
+        ? '当前源可播至 ${info.playable} 集'
+        : null;
     // 0 也要显示：用户明确要看到「看到哪一集」，未观看即第 0 集。
     final watchedLabel = '看到第 ${info.watched} 集';
     final newLabel = updated ? '新 ${info.newCount} 集' : null;
 
     Widget metaTag(String text) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            color: updated ? cs.primary.withValues(alpha: 0.92) : Colors.black54,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10,
-              height: 1.2,
-              color: updated ? cs.onPrimary : Colors.white,
-            ),
-          ),
-        );
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: updated ? cs.primary.withValues(alpha: 0.92) : Colors.black54,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 10,
+          height: 1.2,
+          color: updated ? cs.onPrimary : Colors.white,
+        ),
+      ),
+    );
 
     final decoratedCard = DecoratedBox(
       decoration: BoxDecoration(
@@ -371,21 +423,32 @@ class _FavoritePageState extends State<FavoritePage>
       appBar: AppBar(
         titleSpacing: 16,
         title: Text(scopeFiltered ? '我的收藏 · $scopeLabel' : '我的收藏'),
-        bottom: scopeBar(context),
+        bottom: _searchOpen ? _buildSearchBar() : scopeBar(context),
         actions: [
-          Obx(() => TextButton(
-                onPressed: follow.checking.value
-                    ? null
-                    : () => unawaited(_runCheck(force: true)),
-                child: Text(
-                  follow.checking.value ? '检测中' : '点击更新',
-                  style: const TextStyle(
-                    color: Color(0xFFE53935),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+          IconButton(
+            tooltip: _searchOpen ? '关闭搜索' : '搜索收藏',
+            icon: UiIcon(
+              _searchOpen ? 'close' : 'search',
+              size: 20,
+              fallback: _searchOpen ? Icons.close : Icons.search,
+            ),
+            onPressed: _toggleSearch,
+          ),
+          Obx(
+            () => TextButton(
+              onPressed: follow.checking.value
+                  ? null
+                  : () => unawaited(_runCheck(force: true)),
+              child: Text(
+                follow.checking.value ? '检测中' : '点击更新',
+                style: const TextStyle(
+                  color: Color(0xFFE53935),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
                 ),
-              )),
+              ),
+            ),
+          ),
           // WebDAV 同步：点一下双向同步（未配置则弹设置），长按改设置
           GestureDetector(
             onLongPress: () => unawaited(_showWebDavConfig()),
@@ -414,7 +477,11 @@ class _FavoritePageState extends State<FavoritePage>
           ),
           IconButton(
             tooltip: '布局',
-            icon: const Icon(Icons.grid_view_outlined, size: 20),
+            icon: const UiIcon(
+              'grid_view',
+              size: 20,
+              fallback: Icons.grid_view_outlined,
+            ),
             onPressed: _pickLayout,
           ),
           // 清空按钮仅全量态显示：过滤态下语义歧义（清全部还是清范围）
@@ -428,7 +495,11 @@ class _FavoritePageState extends State<FavoritePage>
               if (scopeFiltered || !hasItems) return const SizedBox.shrink();
               return IconButton(
                 tooltip: '清空收藏',
-                icon: const Icon(Icons.delete_outline, size: 20),
+                icon: const UiIcon(
+                  'delete',
+                  size: 20,
+                  fallback: Icons.delete_outline,
+                ),
                 onPressed: _confirmClear,
               );
             },
@@ -442,22 +513,30 @@ class _FavoritePageState extends State<FavoritePage>
           // 不经 value getter 拦截，Obx 不注册依赖——删除后 refresh() 无人
           // 接收，列表不刷新（「删两次才生效」实锤根因）
           // 有更新（当前源可播 > 看到）置顶，再按待看集数降序，最后按收藏时间。
-          final entries = filterByScope(
-            // ignore: invalid_use_of_protected_member
-            service.favorites.value.entries.toList(),
-          )..sort((a, b) {
-            final ia = follow.info(a.key);
-            final ib = follow.info(b.key);
-            final ua = (ia?.hasUpdate ?? false) ? 1 : 0;
-            final ub = (ib?.hasUpdate ?? false) ? 1 : 0;
-            if (ua != ub) return ub - ua;
-            final na = ia?.newCount ?? 0;
-            final nb = ib?.newCount ?? 0;
-            if (na != nb) return nb - na;
-            return ((b.value['time'] as int?) ?? 0)
-                .compareTo((a.value['time'] as int?) ?? 0);
-          });
+          final scoped =
+              filterByScope(
+                // ignore: invalid_use_of_protected_member
+                service.favorites.value.entries.toList(),
+              )..sort((a, b) {
+                final ia = follow.info(a.key);
+                final ib = follow.info(b.key);
+                final ua = (ia?.hasUpdate ?? false) ? 1 : 0;
+                final ub = (ib?.hasUpdate ?? false) ? 1 : 0;
+                if (ua != ub) return ub - ua;
+                final na = ia?.newCount ?? 0;
+                final nb = ib?.newCount ?? 0;
+                if (na != nb) return nb - na;
+                return ((b.value['time'] as int?) ?? 0).compareTo(
+                  (a.value['time'] as int?) ?? 0,
+                );
+              });
+          // 页内搜索：读取 _searchQuery 注册依赖，输入即时过滤片名
+          final entries = filterEntriesByQuery(scoped, _searchQuery.value);
           if (entries.isEmpty) {
+            final query = _searchQuery.value.trim();
+            if (query.isNotEmpty) {
+              return EmptyState('未找到匹配「$query」的收藏');
+            }
             // 过滤态空态差异化（§五）：范围内无收藏是预期行为，小说/漫画源
             // 的收藏走书架体系，追加引导文案
             if (scopeFiltered) {

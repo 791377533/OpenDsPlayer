@@ -42,6 +42,11 @@ abstract final class OsdPosition {
   /// 行数随字号自适应（字号越大让位越多，避免大字压进度条）。
   static double bottomInset(int fontSize) => (fontSize + 8).toDouble();
 
+  /// 手机横屏时隐藏设置页顶部那段说明文字（2026-12-18 用户诉求：横屏时
+  /// 说明占了一行，收起让位给选项）。纯函数便于测试：宽 > 高即横屏。
+  static bool hideHintInLandscape(double width, double height) =>
+      width > height;
+
   /// 点击红字的切换顺序（用户指定：左下 → 左上 → 右上 → 右下）
   static const List<String> cycle = [
     bottomLeft,

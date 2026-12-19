@@ -10,6 +10,7 @@ import 'package:flutter/services.dart'
     show LogicalKeyboardKey, SystemChannels, SystemUiOverlayStyle;
 import 'package:ds_player/common/widgets/confirm.dart';
 import 'package:ds_player/common/widgets/states.dart';
+import 'package:ds_player/common/widgets/ui_icon.dart';
 import 'package:ds_player/common/widgets/vod_card.dart';
 import 'package:ds_player/common/widgets/vod_grid.dart';
 import 'package:ds_player/pages/shared/vod_layout_sheet.dart';
@@ -219,7 +220,8 @@ class _SearchPageState extends State<SearchPage> {
       actions: [
         IconButton(
           tooltip: '指定搜索源',
-          icon: const Icon(Icons.tune, size: 18),
+          // 1.36 彩色筛选图（缺图回退 tune 矢量）
+          icon: const UiIcon('filter', size: 18, fallback: Icons.tune),
           onPressed: _showSourcePicker,
         ),
         if (keyboardBtn)
@@ -231,11 +233,18 @@ class _SearchPageState extends State<SearchPage> {
         // 「搜索」按钮已移除（回车 TextInputAction.search 即提交，
         // 2026-09-19 收敛 actions 给搜索框让宽）；自动化触发走 search.submit
         Obx(
-          () => IconButton(
-            tooltip: '结果布局',
-            icon: Icon(controller.resultLayout.value.icon, size: 18),
-            onPressed: _pickResultLayout,
-          ),
+          () {
+            final layout = controller.resultLayout.value;
+            final uiName = uiIconForLayout(layout.name);
+            return IconButton(
+              tooltip: '结果布局',
+              // 1.36 彩色布局图（无对应布局回退原矢量图标）
+              icon: uiName != null
+                  ? UiIcon(uiName, size: 18, fallback: layout.icon)
+                  : Icon(layout.icon, size: 18),
+              onPressed: _pickResultLayout,
+            );
+          },
         ),
         const SizedBox(width: 4),
       ],

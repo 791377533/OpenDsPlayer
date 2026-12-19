@@ -1,7 +1,9 @@
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
 import 'package:ds_player/pages/common/scope_args.dart';
+import 'package:ds_player/pages/common/list_search.dart';
 import 'package:ds_player/common/widgets/states.dart';
+import 'package:ds_player/common/widgets/ui_icon.dart';
 import 'package:ds_player/common/widgets/vod_grid.dart';
 import 'package:ds_player/pages/shared/vod_layout_sheet.dart';
 import 'package:ds_player/utils/duration_utils.dart';
@@ -26,6 +28,17 @@ class HistoryPage extends StatefulWidget {
 
 class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
   final HistoryService service = Get.find<HistoryService>();
+
+  /// 页内搜索（2026-12-18）：顶栏放大镜展开输入框，按片名过滤本页列表。
+  final TextEditingController _searchController = TextEditingController();
+  final RxString _searchQuery = ''.obs;
+  bool _searchOpen = false;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   String get scopeFullRoute => Routes.history;
@@ -52,6 +65,51 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
     }
   }
 
+  /// 顶栏放大镜：展开/收起页内搜索框；收起时清空关键字。
+  void _toggleSearch() {
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) {
+        _searchController.clear();
+        _searchQuery.value = '';
+      }
+    });
+  }
+
+  /// AppBar bottom 的页内搜索栏：1.36 放大镜风格 + 清除按钮。
+  PreferredSizeWidget _buildSearchBar() {
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(52),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: TextField(
+          controller: _searchController,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: '搜索观看历史（片名）',
+            prefixIcon: const UiIcon(
+              'search',
+              size: 16,
+              fallback: Icons.search,
+            ),
+            suffixIcon: IconButton(
+              tooltip: '清除',
+              icon: const UiIcon('close', size: 16, fallback: Icons.close),
+              onPressed: () {
+                _searchController.clear();
+                _searchQuery.value = '';
+              },
+            ),
+            isDense: true,
+            border: const OutlineInputBorder(),
+            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          ),
+          onChanged: (v) => _searchQuery.value = v,
+        ),
+      ),
+    );
+  }
+
   /// 布局以 State 字段驱动（setState 必然刷新）；Pref 仅做持久化。
   /// 依赖「build 内读 Pref + setState」的组合在 Obx 页面上实测不即时刷新
   /// 页内布局 Rx：Obx 消费依赖读取，切布局自动重建（不再 forceAppUpdate）
@@ -76,11 +134,24 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
       appBar: AppBar(
         titleSpacing: 16,
         title: Text(scopeFiltered ? '观看历史 · $scopeLabel' : '观看历史'),
-        bottom: scopeBar(context),
+        bottom: _searchOpen ? _buildSearchBar() : scopeBar(context),
         actions: [
           IconButton(
+            tooltip: _searchOpen ? '关闭搜索' : '搜索历史',
+            icon: UiIcon(
+              _searchOpen ? 'close' : 'search',
+              size: 20,
+              fallback: _searchOpen ? Icons.close : Icons.search,
+            ),
+            onPressed: _toggleSearch,
+          ),
+          IconButton(
             tooltip: '布局',
-            icon: const Icon(Icons.grid_view_outlined, size: 20),
+            icon: const UiIcon(
+              'grid_view',
+              size: 20,
+              fallback: Icons.grid_view_outlined,
+            ),
             onPressed: _pickLayout,
           ),
           // 清空按钮仅全量态显示（语义同收藏页裁决）。
@@ -93,7 +164,11 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
               if (scopeFiltered || !hasItems) return const SizedBox.shrink();
               return IconButton(
                 tooltip: '清空历史',
-                icon: const Icon(Icons.delete_outline, size: 20),
+                icon: const UiIcon(
+                  'delete',
+                  size: 20,
+                  fallback: Icons.delete_outline,
+                ),
                 onPressed: _confirmClear,
               );
             },
@@ -103,8 +178,15 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
       body: SafeArea(
         top: false,
         child: Obx(() {
-          final entries = filterByScope(service.sortedEntries);
+          // 页内搜索：读取 _searchQuery 注册依赖，输入即时过滤片名
+          final query = _searchQuery.value;
+          final scoped = filterByScope(service.sortedEntries);
+          final entries = filterEntriesByQuery(scoped, query);
           if (entries.isEmpty) {
+            // 页内搜索无结果：与「暂无记录」区分，提示用户换个关键字
+            if (query.trim().isNotEmpty) {
+              return EmptyState('未找到匹配「${query.trim()}」的观看记录');
+            }
             // 过滤态空态差异化（同收藏页；历史含阅读进度，小说 tab 天然覆盖）
             if (scopeFiltered) {
               return EmptyState(

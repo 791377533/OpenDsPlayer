@@ -106,18 +106,22 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
   Widget build(BuildContext context) {
     final allOn = PersistentOsdKey.all.every((k) => _flags[k] == true);
     final isTv = PlatformUtils.isTv;
+    final size = MediaQuery.sizeOf(context);
+    // 手机横屏时收起说明文字（占一行），竖屏保留首次引导。
+    final hideHint = OsdPosition.hideHintInLandscape(size.width, size.height);
     return Scaffold(
       appBar: AppBar(title: const Text('常驻屏显')),
       body: Column(
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Text(
-              '勾选后，控制栏自动隐藏时仍常驻显示对应信息。点击每项的位置文字'
-              '可在 左下/左上/右上/右下 间切换；按住把手拖动调整顺序。',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
+          if (!hideHint)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Text(
+                '勾选后，控制栏自动隐藏时仍常驻显示对应信息。点击每项的位置文字'
+                '可在 左下/左上/右上/右下 间切换；按住把手拖动调整顺序。',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
             ),
-          ),
           Expanded(
             child: isTv
                 ? ListView.builder(
@@ -134,10 +138,11 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
           ),
           SwitchListTile(
             dense: true,
-            title: const Text('屏底进度条', style: TextStyle(fontSize: 14)),
+            visualDensity: VisualDensity.compact,
+            title: const Text('屏底进度条', style: TextStyle(fontSize: 13)),
             subtitle: const Text(
               '控制栏隐藏时，画面最底部仍常驻一条进度条（可拖动）',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
+              style: TextStyle(fontSize: 11, color: Colors.grey),
             ),
             value: Pref.persistentBottomBar,
             onChanged: (v) {
@@ -146,10 +151,11 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
           ),
           ListTile(
             dense: true,
-            title: const Text('文字大小', style: TextStyle(fontSize: 14)),
+            visualDensity: VisualDensity.compact,
+            title: const Text('文字大小', style: TextStyle(fontSize: 13)),
             subtitle: const Text(
               '直接输入字号（8~36），即刻生效',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
+              style: TextStyle(fontSize: 11, color: Colors.grey),
             ),
             trailing: SizedBox(
               width: 76,
@@ -175,10 +181,10 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: FilledButton(
               style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(44),
+                minimumSize: const Size.fromHeight(36),
               ),
               onPressed: () => _setAll(!allOn),
               child: Text(allOn ? '全部关闭' : '全部开启'),
@@ -194,13 +200,14 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
     final (_, label, desc) = _meta(key);
     final tile = SwitchListTile(
       dense: true,
-      title: Text(label, style: const TextStyle(fontSize: 14)),
+      visualDensity: VisualDensity.compact,
+      title: Text(label, style: const TextStyle(fontSize: 13)),
       subtitle: Row(
         children: [
           Expanded(
             child: Text(
               desc,
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: const TextStyle(fontSize: 11, color: Colors.grey),
             ),
           ),
           TextButton(
@@ -217,7 +224,7 @@ class _PersistentOsdPageState extends State<PersistentOsdPage> {
                     OsdPosition.defaults[key] ??
                     OsdPosition.topRight,
               ),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
           ),
         ],
