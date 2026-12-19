@@ -11,6 +11,7 @@ import 'package:ds_player/models/common/super_resolution_type.dart';
 import 'package:ds_player/plugin/player_kernel/models/video_fit_type.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/persistent_osd_page.dart';
+import 'package:ds_player/services/media/video_preload_service.dart';
 import 'package:ds_player/services/player/background_play.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/utils/platform_utils.dart';
@@ -32,6 +33,62 @@ void toggleHwRender() {
   SmartDialog.showToast('已${next ? '开启' : '关闭'}硬件直渲，重新进入播放页生效');
 }
 
+/// 缓存占用展示（字节 → 人类可读），与设置页 _formatPreloadSize 同口径。
+String formatPlayerPreloadSize(int bytes) {
+  if (bytes <= 0) return '0 MB';
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / 1024).toStringAsFixed(1)} KB';
+}
+
+/// 可输入数字的通用对话框（播放器面板内配置短剧预载时长/缓存上限）。
+/// 输入非法或超范围时按边界 clamp，不留空值。
+Future<int?> showPlayerNumberDialog(
+  BuildContext context, {
+  required String title,
+  required String unit,
+  required int current,
+  required int min,
+  required int max,
+}) async {
+  final ctrl = TextEditingController(text: '$current');
+  final picked = await showDialog<int>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title, style: const TextStyle(fontSize: 16)),
+      content: TextField(
+        controller: ctrl,
+        keyboardType: TextInputType.number,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: '$unit（$min–$max）',
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (_) => Navigator.pop(
+          ctx,
+          (int.tryParse(ctrl.text.trim()) ?? current).clamp(min, max),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            ctx,
+            (int.tryParse(ctrl.text.trim()) ?? current).clamp(min, max),
+          ),
+          child: const Text('确定'),
+        ),
+      ],
+    ),
+  );
+  ctrl.dispose();
+  return picked;
+}
+
 /// 播放器节条目列表。[refresh] = 面板 StatefulBuilder 的 setState（条目
 /// 变更后实时反映副标题/chips 选中态）。
 List<Widget> buildPlayerSection(
@@ -44,10 +101,10 @@ List<Widget> buildPlayerSection(
   required String skipLabel,
 }) {
   Widget chipsRow(List<Widget> chips) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        child: Row(spacing: 8, children: chips),
-      );
+    scrollDirection: Axis.horizontal,
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    child: Row(spacing: 8, children: chips),
+  );
 
   return [
     // 超分辨率（capabilities.superResolution，setShader 基类 no-op 缺省）
@@ -154,6 +211,98 @@ List<Widget> buildPlayerSection(
           refresh();
         },
       ),
+
+    // 短剧预载（2026-12-19）：设置页「播放器 → 短剧预载」整组搬到播放器
+    // 三点面板，紧跟「无缝换集」下方（无缝换集依赖预载，两者相邻便于理解）。
+    // 与设置页同口径读写 Pref.shortDramaPreload* / 同一缓存服务，零新增状态。
+    SwitchListTile(
+      dense: true,
+      secondary: const Icon(Icons.download_for_offline_outlined, size: 20),
+      title: const Text('短剧预载', style: TextStyle(fontSize: 14)),
+      subtitle: const Text(
+        '从当前集开始往后自动缓存视频，切集免缓冲',
+        style: TextStyle(fontSize: 12),
+      ),
+      value: Pref.shortDramaPreload,
+      onChanged: (v) {
+        Pref.shortDramaPreload = v;
+        SmartDialog.showToast(v ? '已开启：从当前集开始往后自动缓存' : '已关闭：不再后台缓存视频');
+        refresh();
+      },
+    ),
+    ListTile(
+      dense: true,
+      leading: const Icon(Icons.schedule, size: 20),
+      title: const Text('预载时长上限', style: TextStyle(fontSize: 14)),
+      subtitle: const Text(
+        '每集时长需短于这个时间才缓存（1–6000 分钟，可输入）',
+        style: TextStyle(fontSize: 12),
+      ),
+      trailing: TextButton(
+        onPressed: () async {
+          final picked = await showPlayerNumberDialog(
+            context,
+            title: '预载时长上限',
+            unit: '分钟',
+            current: Pref.shortDramaPreloadMinutes,
+            min: 1,
+            max: 6000,
+          );
+          if (picked != null) {
+            Pref.shortDramaPreloadMinutes = picked;
+            refresh();
+          }
+        },
+        child: Text('${Pref.shortDramaPreloadMinutes} 分钟'),
+      ),
+    ),
+    ListTile(
+      dense: true,
+      leading: const Icon(Icons.storage_outlined, size: 20),
+      title: const Text('缓存大小上限', style: TextStyle(fontSize: 14)),
+      subtitle: const Text(
+        '缓存总量触及即淘汰最旧的集（100–20480 MB，可输入）',
+        style: TextStyle(fontSize: 12),
+      ),
+      trailing: TextButton(
+        onPressed: () async {
+          final picked = await showPlayerNumberDialog(
+            context,
+            title: '缓存大小上限',
+            unit: 'MB',
+            current: Pref.shortDramaPreloadMaxMb,
+            min: 100,
+            max: 20480,
+          );
+          if (picked != null) {
+            Pref.shortDramaPreloadMaxMb = picked;
+            refresh();
+          }
+        },
+        child: Text('${Pref.shortDramaPreloadMaxMb} MB'),
+      ),
+    ),
+    ListTile(
+      dense: true,
+      leading: const Icon(Icons.cleaning_services_outlined, size: 20),
+      title: const Text('清理短剧预载缓存', style: TextStyle(fontSize: 14)),
+      subtitle: const Text(
+        '含源的视频临时文件；不含手动下载和内核缓存',
+        style: TextStyle(fontSize: 12),
+      ),
+      trailing: TextButton(
+        onPressed: () {
+          final freed = VideoPreloadService.clearCache();
+          refresh();
+          SmartDialog.showToast(
+            freed > 0 ? '已清理 ${formatPlayerPreloadSize(freed)}' : '暂无预载缓存',
+          );
+        },
+        child: Text(
+          formatPlayerPreloadSize(VideoPreloadService.cacheSizeBytes()),
+        ),
+      ),
+    ),
 
     // 画面比例（capabilities.videoFit，三内核通用：VideoFitType 基类 Rx，
     // 全局记忆；与底栏 _fitMenu 同一 toggleVideoFit 收口）
@@ -340,14 +489,18 @@ Future<T?> showEnumDialog<T>(
                       color: v == current
                           ? Theme.of(context).colorScheme.primary
                           : null,
-                      fontWeight:
-                          v == current ? FontWeight.w600 : FontWeight.w400,
+                      fontWeight: v == current
+                          ? FontWeight.w600
+                          : FontWeight.w400,
                     ),
                   ),
                 ),
                 if (v == current)
-                  Icon(Icons.check,
-                      size: 18, color: Theme.of(context).colorScheme.primary),
+                  Icon(
+                    Icons.check,
+                    size: 18,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
               ],
             ),
           ),
