@@ -274,6 +274,33 @@ abstract final class Pref {
   static set webdavLastSyncAt(int v) =>
       _setting.put(SettingBoxKey.webdavLastSyncAt, v);
 
+  // ===== WebDAV py 源同步（与收藏共用服务器地址/账号，独立远端文件与水位）=====
+  /// py 源远端相对路径；空串由服务层回落到默认 dsplayer/py_sources.json
+  static String get webdavPyPath =>
+      _setting.get(SettingBoxKey.webdavPyPath, defaultValue: '');
+
+  static set webdavPyPath(String v) =>
+      _setting.put(SettingBoxKey.webdavPyPath, v);
+
+  static bool get webdavPyAutoSync =>
+      _setting.get(SettingBoxKey.webdavPyAutoSync, defaultValue: false);
+
+  static set webdavPyAutoSync(bool v) =>
+      _setting.put(SettingBoxKey.webdavPyAutoSync, v);
+
+  /// py 源上次同步成功后的快照 JSON（三路合并 base）
+  static String get webdavPyBaseSnapshot =>
+      _setting.get(SettingBoxKey.webdavPyBaseSnapshot, defaultValue: '');
+
+  static set webdavPyBaseSnapshot(String v) =>
+      _setting.put(SettingBoxKey.webdavPyBaseSnapshot, v);
+
+  static int get webdavPyLastSyncAt =>
+      _setting.get(SettingBoxKey.webdavPyLastSyncAt, defaultValue: 0);
+
+  static set webdavPyLastSyncAt(int v) =>
+      _setting.put(SettingBoxKey.webdavPyLastSyncAt, v);
+
   /// 书架布局（与点播/收藏同款 7 种，独立记忆）
   static String get shelfCardLayout =>
       _setting.get(SettingBoxKey.shelfCardLayout, defaultValue: 'grid');

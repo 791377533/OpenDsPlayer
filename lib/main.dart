@@ -388,6 +388,7 @@ Future<void> _bootstrap() async {
     ..put(HistoryService())
     ..put(FollowUpdateService())
     ..put(WebDavSyncService())
+    ..put(PyWebDavSyncService())
     ..put(NovelDownloadService())
     ..put(ParseManager())
     ..put(PyIncomingService()) // 外部「用 DsPlayer 打开」py 文件的接收端

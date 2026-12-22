@@ -17,15 +17,16 @@ import 'package:flutter/widgets.dart';
 /// 1.3.4 图标资源前缀（相对 assets/）。
 const String kUiIconAssetPrefix = 'assets/images/ui_icons/';
 
-/// 该名字在 1.3.4/1.36 ui_icons 里是否存在（供测试/调用方判断，纯函数）。
+/// 该名字在 1.3.4/1.36/1.3.9 ui_icons 里是否存在（供测试/调用方判断，纯函数）。
 bool isUiIconName(String name) => _kKnownNames.contains(name);
 
-/// 1.36 随包自带的 123 个图标名（与 assets/images/ui_icons/*.png 一一对应；
-/// 1.3.4 为其中 90 个，1.36 新增 33 个）。由构建期清单同步；运行时只用于
-/// 白名单判断，不读文件系统。
+/// 1.3.9 随包自带的 130 个图标名（与 assets/images/ui_icons/*.png 一一对应；
+/// 1.3.4 为其中 90 个，1.36 新增 33 个，1.3.9 新增 7 个）。由构建期清单同步；
+/// 运行时只用于白名单判断，不读文件系统。
 const Set<String> _kKnownNames = {
   'add',
   'add_link',
+  'animation',
   'apps',
   'arrow_back',
   'arrow_back_ios_new',
@@ -54,6 +55,7 @@ const Set<String> _kKnownNames = {
   'close',
   'close_rounded',
   'cloud',
+  'collection',
   'content_copy',
   'content_paste',
   'copy',
@@ -77,8 +79,10 @@ const Set<String> _kKnownNames = {
   'folder',
   'folder_new',
   'fullscreen',
+  'game',
   'grid_view',
   'guide',
+  'headphones',
   'help',
   'history',
   'home',
@@ -86,6 +90,7 @@ const Set<String> _kKnownNames = {
   'import',
   'inbox',
   'info',
+  'js',
   'key',
   'keyboard_arrow_down',
   'keyboard_arrow_up',
@@ -101,6 +106,7 @@ const Set<String> _kKnownNames = {
   'open_in_new',
   'palette',
   'pause',
+  'php',
   'pin',
   'play',
   'play_arrow',
@@ -108,6 +114,7 @@ const Set<String> _kKnownNames = {
   'plugin',
   'power_settings_new',
   'push',
+  'python',
   'queue',
   'radar',
   'radio_button_unchecked',
@@ -186,6 +193,16 @@ const List<String> kVodHeaderUiIcons = [
   'favorite',
   'history',
   'push',
+];
+
+/// Python 爬虫源页顶栏 1.3.9 图标清单（2026-12-22 用户诉求「这几个按钮
+/// 没换过来，前面再加一个云同步」）：云同步 + 性能设置/刷新/导入/多选。
+const List<String> kPySourcesHeaderUiIcons = [
+  'cloud',
+  'tune',
+  'refresh',
+  'import',
+  'checklist',
 ];
 
 /// 卡片布局名（VodCardLayout.name）→ 1.36 图标名；无对应返回 null（回退矢量）。

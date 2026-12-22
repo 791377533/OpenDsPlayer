@@ -1,8 +1,12 @@
+import 'dart:async' show unawaited;
 import 'dart:io' show File;
 
 import 'package:collection/collection.dart';
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
+import 'package:ds_player/common/widgets/ui_icon.dart';
+import 'package:ds_player/pages/common/webdav_config_dialog.dart';
+import 'package:ds_player/services/webdav_sync_service.dart';
 import 'package:ds_player/services/py_plugin/py_plugin_manager.dart';
 import 'package:ds_player/services/py_plugin/py_source_store.dart';
 import 'package:ds_player/services/site/site_service.dart';
@@ -31,8 +35,11 @@ class PySourcesPage extends StatefulWidget {
 
 class _PySourcesPageState extends State<PySourcesPage>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final TabController _tabController =
-      TabController(length: 2, vsync: this);
+  final PyWebDavSyncService pyWebdav = Get.find<PyWebDavSyncService>();
+  late final TabController _tabController = TabController(
+    length: 2,
+    vsync: this,
+  );
 
   /// 首次后台刷新是否已回来（决定权限/插件门禁是否生效）。
   /// 首帧不等它：源列表数据 SiteController 已在内存，先渲染再校正，
@@ -67,9 +74,8 @@ class _PySourcesPageState extends State<PySourcesPage>
       .where((s) => s.sourceType == 'py-online' && s.api.contains('.py'))
       .toList();
 
-  List<T4Site> get _localSites => SiteController.to.sites
-      .where((s) => s.sourceType == 'py-local')
-      .toList();
+  List<T4Site> get _localSites =>
+      SiteController.to.sites.where((s) => s.sourceType == 'py-local').toList();
 
   Map<String, dynamic> _infoOf(String siteKey) {
     final v = _cacheIndex[siteKey];
@@ -108,6 +114,8 @@ class _PySourcesPageState extends State<PySourcesPage>
     // 全量扫描/哈希交给后台，不阻塞打开
     _cacheIndex = PySourceStore.cacheIndexSnapshot();
     _refresh();
+    // 与收藏页同口径：开启自动同步且已配置时，进入本页静默同步 py 源
+    WidgetsBinding.instance.addPostFrameCallback((_) => _autoPySyncOnce());
   }
 
   @override
@@ -131,6 +139,74 @@ class _PySourcesPageState extends State<PySourcesPage>
     if (state == AppLifecycleState.resumed && PlatformUtils.isAndroid) {
       _refresh();
     }
+  }
+
+  /// 打开本页自动同步 py 源（仅开启开关且已配置时，失败静默）
+  Future<void> _autoPySyncOnce() async {
+    if (!Pref.webdavPyAutoSync ||
+        !pyWebdav.configured ||
+        pyWebdav.syncing.value) {
+      return;
+    }
+    try {
+      await pyWebdav.sync();
+      if (mounted) {
+        setState(() => _cacheIndex = PySourceStore.cacheIndexSnapshot());
+      }
+    } catch (_) {
+      // 静默：自动同步失败不打扰用户，手动点云同步可重试
+    }
+  }
+
+  /// 点云同步：只同步 py 源（独立远端文件与水位，不动收藏/历史）；
+  /// 未配置先弹设置，已配置直接双向同步。
+  Future<void> _doPySync() async {
+    if (pyWebdav.syncing.value) return;
+    if (!pyWebdav.configured) {
+      await _showPyWebDavConfig();
+      return;
+    }
+    try {
+      final result = await pyWebdav.sync();
+      SmartDialog.showToast(result.summary);
+      if (mounted) {
+        setState(() => _cacheIndex = PySourceStore.cacheIndexSnapshot());
+      }
+    } on FormatException catch (e) {
+      SmartDialog.showToast('同步失败：${e.message}');
+    } catch (e) {
+      SmartDialog.showToast('同步失败：$e');
+    }
+  }
+
+  /// 长按云同步按钮修改 WebDAV 配置（与收藏页同一弹窗，路径/自动开关独立）。
+  Future<void> _showPyWebDavConfig() async {
+    final result = await showWebDavConfigDialog(
+      context,
+      defaultRemotePath: PyWebDavSyncService.defaultPath,
+      scopeLabel: 'py 源',
+      remotePath: Pref.webdavPyPath,
+      autoSync: Pref.webdavPyAutoSync,
+      lastSyncAt: pyWebdav.lastSyncAt,
+      onClearConfig: () => Get.find<WebDavSyncService>().clearConfig(),
+    );
+    if (!mounted) return;
+    if (result == null) {
+      setState(() {});
+      return;
+    }
+    // 服务器地址/账号/密码两页共用，远端文件名与自动同步开关各自独立
+    Pref.webdavUrl = result.url;
+    Pref.webdavUser = result.user;
+    Pref.webdavPassword = result.password;
+    Pref.webdavPyPath = result.path;
+    Pref.webdavPyAutoSync = result.autoSync;
+    setState(() {});
+    if (result.url.isEmpty || result.user.isEmpty) {
+      SmartDialog.showToast('请填写服务器地址和账号');
+      return;
+    }
+    await _doPySync();
   }
 
   Future<void> _refresh({bool force = false}) {
@@ -173,7 +249,11 @@ class _PySourcesPageState extends State<PySourcesPage>
     if (search.isEmpty) return list;
     final q = search.toLowerCase();
     return list
-        .where((s) => s.name.toLowerCase().contains(q) || s.key.toLowerCase().contains(q))
+        .where(
+          (s) =>
+              s.name.toLowerCase().contains(q) ||
+              s.key.toLowerCase().contains(q),
+        )
         .toList();
   }
 
@@ -186,9 +266,11 @@ class _PySourcesPageState extends State<PySourcesPage>
   }
 
   Future<void> _clearOne(T4Site site) async {
-    final ok = await confirmAction(context,
-        content: '清理「${site.name}」的本地缓存？源条目保留，下次使用自动重新下载。',
-        confirmText: '清理');
+    final ok = await confirmAction(
+      context,
+      content: '清理「${site.name}」的本地缓存？源条目保留，下次使用自动重新下载。',
+      confirmText: '清理',
+    );
     if (!ok) return;
     try {
       await PySourceStore.clearCache(site);
@@ -202,9 +284,11 @@ class _PySourcesPageState extends State<PySourcesPage>
 
   Future<void> _clearSelectedOnline() async {
     if (_selOnline.isEmpty) return;
-    final ok = await confirmAction(context,
-        content: '清理选中的 ${_selOnline.length} 个在线源缓存？源条目保留。',
-        confirmText: '批量清理');
+    final ok = await confirmAction(
+      context,
+      content: '清理选中的 ${_selOnline.length} 个在线源缓存？源条目保留。',
+      confirmText: '批量清理',
+    );
     if (!ok) return;
     var n = 0;
     for (final key in _selOnline) {
@@ -263,7 +347,8 @@ class _PySourcesPageState extends State<PySourcesPage>
       if (res.isEmpty) return;
       SmartDialog.showLoading(msg: '正在导入…');
       final result = await PySourceStore.importFromSaf(
-          res.map((f) => f.path).whereType<String>().toList());
+        res.map((f) => f.path).whereType<String>().toList(),
+      );
       SmartDialog.dismiss(status: SmartStatus.loading);
       // 刚拷入新文件：必须强制重扫（15s 去重窗口不能挡住导入结果）
       await SiteController.to.syncPyLocalSources(force: true);
@@ -279,9 +364,11 @@ class _PySourcesPageState extends State<PySourcesPage>
   }
 
   Future<void> _deleteLocal(T4Site site) async {
-    final ok = await confirmAction(context,
-        content: '删除本地源「${site.name}」？将删除 sdcard 上的源文件，不可恢复。',
-        confirmText: '删除');
+    final ok = await confirmAction(
+      context,
+      content: '删除本地源「${site.name}」？将删除 sdcard 上的源文件，不可恢复。',
+      confirmText: '删除',
+    );
     if (!ok) return;
     await PySourceStore.deleteLocal(site.key);
     SiteController.to.removeSite(site.key);
@@ -291,11 +378,15 @@ class _PySourcesPageState extends State<PySourcesPage>
   }
 
   Future<void> _deleteSelectedLocal() async {
-    final targets = _localSites.where((s) => _selLocal.contains(s.key)).toList();
+    final targets = _localSites
+        .where((s) => _selLocal.contains(s.key))
+        .toList();
     if (targets.isEmpty) return;
-    final ok = await confirmAction(context,
-        content: '删除选中的 ${targets.length} 个本地源？将删除 sdcard 上的源文件，不可恢复。',
-        confirmText: '批量删除');
+    final ok = await confirmAction(
+      context,
+      content: '删除选中的 ${targets.length} 个本地源？将删除 sdcard 上的源文件，不可恢复。',
+      confirmText: '批量删除',
+    );
     if (!ok) return;
     for (final site in targets) {
       await PySourceStore.deleteLocal(site.key);
@@ -374,7 +465,9 @@ class _PySourcesPageState extends State<PySourcesPage>
           ),
           actions: [
             TextButton(
-                onPressed: () => Get.back<void>(), child: const Text('取消')),
+              onPressed: () => Get.back<void>(),
+              child: const Text('取消'),
+            ),
             FilledButton(
               onPressed: () {
                 final newName = name.text.trim();
@@ -382,16 +475,20 @@ class _PySourcesPageState extends State<PySourcesPage>
                   SmartDialog.showToast('名称不能为空');
                   return;
                 }
-                Get.back<T4Site>(result: site.copyWithLocal(
-                  name: newName,
-                  searchable: searchable ? 1 : 0,
-                  quickSearch: quickSearch ? 1 : 0,
-                  filterable: filterable ? 1 : 0,
-                  ext: ext.text.trim(),
-                ));
+                Get.back<T4Site>(
+                  result: site.copyWithLocal(
+                    name: newName,
+                    searchable: searchable ? 1 : 0,
+                    quickSearch: quickSearch ? 1 : 0,
+                    filterable: filterable ? 1 : 0,
+                    ext: ext.text.trim(),
+                  ),
+                );
               },
               style: FilledButton.styleFrom(
-                  backgroundColor: cs.primary, foregroundColor: cs.onPrimary),
+                backgroundColor: cs.primary,
+                foregroundColor: cs.onPrimary,
+              ),
               child: const Text('保存'),
             ),
           ],
@@ -402,8 +499,9 @@ class _PySourcesPageState extends State<PySourcesPage>
 
   /// 批量设置所选本地源的三开关（初值取第一个所选源）
   Future<void> _batchSetFlags() async {
-    final targets =
-        _localSites.where((s) => _selLocal.contains(s.key)).toList();
+    final targets = _localSites
+        .where((s) => _selLocal.contains(s.key))
+        .toList();
     if (targets.isEmpty) {
       SmartDialog.showToast('请先勾选本地 py 源');
       return;
@@ -424,8 +522,9 @@ class _PySourcesPageState extends State<PySourcesPage>
   }
 
   /// 三开关批量设置弹窗（初值取第一个所选源）
-  Future<({int searchable, int quickSearch, int filterable})?>
-      _showFlagsSheet(T4Site sample) {
+  Future<({int searchable, int quickSearch, int filterable})?> _showFlagsSheet(
+    T4Site sample,
+  ) {
     var searchable = sample.searchable != 0;
     var quickSearch = sample.quickSearch != 0;
     var filterable = sample.filterable != 0;
@@ -434,8 +533,10 @@ class _PySourcesPageState extends State<PySourcesPage>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => AlertDialog(
-          title: Text('批量设置（${_selLocal.length} 个源）',
-              style: const TextStyle(fontSize: 16)),
+          title: Text(
+            '批量设置（${_selLocal.length} 个源）',
+            style: const TextStyle(fontSize: 16),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -464,19 +565,23 @@ class _PySourcesPageState extends State<PySourcesPage>
           ),
           actions: [
             TextButton(
-                autofocus: true,
-                onPressed: () => Get.back<void>(), child: const Text('取消')),
+              autofocus: true,
+              onPressed: () => Get.back<void>(),
+              child: const Text('取消'),
+            ),
             FilledButton(
-              onPressed: () => Get.back<
-                  ({int searchable, int quickSearch, int filterable})>(
-                result: (
-                  searchable: searchable ? 1 : 0,
-                  quickSearch: quickSearch ? 1 : 0,
-                  filterable: filterable ? 1 : 0,
-                ),
-              ),
+              onPressed: () =>
+                  Get.back<({int searchable, int quickSearch, int filterable})>(
+                    result: (
+                      searchable: searchable ? 1 : 0,
+                      quickSearch: quickSearch ? 1 : 0,
+                      filterable: filterable ? 1 : 0,
+                    ),
+                  ),
               style: FilledButton.styleFrom(
-                  backgroundColor: cs.primary, foregroundColor: cs.onPrimary),
+                backgroundColor: cs.primary,
+                foregroundColor: cs.onPrimary,
+              ),
               child: const Text('应用'),
             ),
           ],
@@ -488,17 +593,21 @@ class _PySourcesPageState extends State<PySourcesPage>
   /// 批量按源文件 @header 重置元数据（用户定稿）：重读文件头覆盖
   /// 名称/三开关/类型/图标（ext 保留），appliedSha 同步更新。
   Future<void> _batchResetHeader() async {
-    final targets =
-        _localSites.where((s) => _selLocal.contains(s.key)).toList();
+    final targets = _localSites
+        .where((s) => _selLocal.contains(s.key))
+        .toList();
     if (targets.isEmpty) {
       SmartDialog.showToast('请先勾选本地 py 源（在线源缓存不支持此操作）');
       return;
     }
-    final ok = await confirmAction(context,
-        content: '将重读所选 ${targets.length} 个本地源文件的 @header，'
-            '按文件头重新应用名称/可搜索/可快搜/可筛选/类型/图标（ext 保留），'
-            '确定继续？',
-        confirmText: '重置');
+    final ok = await confirmAction(
+      context,
+      content:
+          '将重读所选 ${targets.length} 个本地源文件的 @header，'
+          '按文件头重新应用名称/可搜索/可快搜/可筛选/类型/图标（ext 保留），'
+          '确定继续？',
+      confirmText: '重置',
+    );
     if (!ok) return;
     var okCount = 0;
     final failed = <String>[];
@@ -506,10 +615,14 @@ class _PySourcesPageState extends State<PySourcesPage>
       try {
         final f = File(PySourceStore.localSourcePath(site.key));
         final parsed = PySourceStore.parseLocalSource(
-            f.uri.pathSegments.last, f.readAsBytesSync());
-        SiteController.to.updateSite(parsed.site.copyWithLocal(
-          ext: site.ext,
-        ));
+          f.uri.pathSegments.last,
+          f.readAsBytesSync(),
+        );
+        SiteController.to.updateSite(
+          parsed.site.copyWithLocal(
+            ext: site.ext,
+          ),
+        );
         PySourceStore.markAppliedSha(site.key, parsed.sha);
         okCount++;
       } catch (_) {
@@ -517,7 +630,8 @@ class _PySourcesPageState extends State<PySourcesPage>
       }
     }
     SmartDialog.showToast(
-        '已重置 $okCount 个${failed.isEmpty ? '' : '，失败 ${failed.length} 个（${failed.take(2).join('、')}）'}');
+      '已重置 $okCount 个${failed.isEmpty ? '' : '，失败 ${failed.length} 个（${failed.take(2).join('、')}）'}',
+    );
     if (mounted) setState(() {});
   }
 
@@ -531,9 +645,9 @@ class _PySourcesPageState extends State<PySourcesPage>
       child: Scaffold(
         appBar: AppBar(
           titleSpacing: 16,
-          title: Text(_multiSelect
-              ? '已选 ${_currentSelected.length} 项'
-              : 'Python 爬虫源'),
+          title: Text(
+            _multiSelect ? '已选 ${_currentSelected.length} 项' : 'Python 爬虫源',
+          ),
           actions: [
             if (_multiSelect) ...[
               TextButton(
@@ -550,9 +664,41 @@ class _PySourcesPageState extends State<PySourcesPage>
                 }),
               ),
             ] else ...[
+              // WebDAV py 源云同步（2026-12-22）：与收藏页同款交互——
+              // 点击同步 py 源，长按改配置；独立远端文件与水位，只同步
+              // 本地 py 源，不影响收藏/观看记录。长按走 IconButton 原生
+              // onLongPress（手机长按可靠，见收藏页同款修复）。
+              Obx(
+                () => IconButton(
+                  tooltip: pyWebdav.configured
+                      ? 'WebDAV 同步 py 源（长按修改设置）'
+                      : 'WebDAV py 源同步设置',
+                  icon: pyWebdav.syncing.value
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : UiIcon(
+                          'cloud',
+                          size: 20,
+                          fallback: pyWebdav.configured
+                              ? Icons.cloud_outlined
+                              : Icons.cloud_off_outlined,
+                        ),
+                  onPressed: pyWebdav.syncing.value
+                      ? null
+                      : () => unawaited(_doPySync()),
+                  onLongPress: () => unawaited(_showPyWebDavConfig()),
+                ),
+              ),
               IconButton(
                 tooltip: 'py 源性能设置',
-                icon: const Icon(Icons.tune, size: 20),
+                icon: const UiIcon(
+                  'tune',
+                  size: 20,
+                  fallback: Icons.tune,
+                ),
                 onPressed: _showPrefetchSetting,
               ),
               IconButton(
@@ -561,8 +707,13 @@ class _PySourcesPageState extends State<PySourcesPage>
                     ? const SizedBox(
                         width: 18,
                         height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.refresh, size: 20),
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const UiIcon(
+                        'refresh',
+                        size: 20,
+                        fallback: Icons.refresh,
+                      ),
                 onPressed: _syncing ? null : () => _refresh(force: true),
               ),
               IconButton(
@@ -571,13 +722,22 @@ class _PySourcesPageState extends State<PySourcesPage>
                     ? const SizedBox(
                         width: 18,
                         height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.file_upload_outlined, size: 20),
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const UiIcon(
+                        'import',
+                        size: 20,
+                        fallback: Icons.file_upload_outlined,
+                      ),
                 onPressed: _busy ? null : _importLocal,
               ),
               IconButton(
                 tooltip: '多选操作',
-                icon: const Icon(Icons.checklist, size: 20),
+                icon: const UiIcon(
+                  'checklist',
+                  size: 20,
+                  fallback: Icons.checklist,
+                ),
                 onPressed: !_initialized || !_storageGranted
                     ? null
                     : () => setState(() {
@@ -601,21 +761,32 @@ class _PySourcesPageState extends State<PySourcesPage>
         // 权限/插件门禁在首次探测回来后校正——否则打开页面要等
         // 两次平台通道 + 全量扫描才见内容
         body: _initialized && !_storageGranted
-            ? _gate(cs, Icons.lock_outline, '需要文件访问权限',
+            ? _gate(
+                cs,
+                Icons.lock_outline,
+                '需要文件访问权限',
                 '本地 py 源存放于 /sdcard/dsplayer/spider/hipy/，'
-                '未授权则无法使用 py 源功能。', '授权文件访问', _requestStorage)
+                    '未授权则无法使用 py 源功能。',
+                '授权文件访问',
+                _requestStorage,
+              )
             : _initialized && !_installed
-                ? _gate(cs, Icons.extension_off, '未安装 Python 引擎插件',
-                    '请先在发布页下载并安装 DsPlayer Python 插件 APK，'
-                    '安装后点「重新检测」。', '重新检测',
-                    () => _refresh(force: true))
-                : TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _onlinePage(cs),
-                      _localPage(cs),
-                    ],
-                  ),
+            ? _gate(
+                cs,
+                Icons.extension_off,
+                '未安装 Python 引擎插件',
+                '请先在发布页下载并安装 DsPlayer Python 插件 APK，'
+                    '安装后点「重新检测」。',
+                '重新检测',
+                () => _refresh(force: true),
+              )
+            : TabBarView(
+                controller: _tabController,
+                children: [
+                  _onlinePage(cs),
+                  _localPage(cs),
+                ],
+              ),
         bottomNavigationBar: _multiSelect ? _batchBar() : null,
       ),
     );
@@ -624,8 +795,9 @@ class _PySourcesPageState extends State<PySourcesPage>
   Widget _batchBar() {
     final onlineMode = _onlineTab;
     final canDelete = !_busy && _currentSelected.isNotEmpty;
-    final deleteLabel =
-        onlineMode ? '清理(${_selOnline.length})' : '删除(${_selLocal.length})';
+    final deleteLabel = onlineMode
+        ? '清理(${_selOnline.length})'
+        : '删除(${_selLocal.length})';
     // 小屏适配（2026-10-19）：三个带图标的文字钮在 360dp 上会挤（带计数
     // 文案更宽）——窄屏收掉图标 + 缩字号，让三个按钮仍挤在一行
     return BottomAppBar(
@@ -649,7 +821,9 @@ class _PySourcesPageState extends State<PySourcesPage>
                 ),
                 TextButton(
                   onPressed: canDelete
-                      ? (onlineMode ? _clearSelectedOnline : _deleteSelectedLocal)
+                      ? (onlineMode
+                            ? _clearSelectedOnline
+                            : _deleteSelectedLocal)
                       : null,
                   child: Text(deleteLabel, style: TextStyle(fontSize: fs)),
                 ),
@@ -685,9 +859,12 @@ class _PySourcesPageState extends State<PySourcesPage>
 
   void _selectAllCurrent() {
     setState(() {
-      final keys = (_onlineTab ? _filtered(_onlineSites, _searchOnline) : _filtered(_localSites, _searchLocal))
-          .map((s) => s.key)
-          .toList();
+      final keys =
+          (_onlineTab
+                  ? _filtered(_onlineSites, _searchOnline)
+                  : _filtered(_localSites, _searchLocal))
+              .map((s) => s.key)
+              .toList();
       final sel = _onlineTab ? _selOnline : _selLocal;
       final allIn = keys.isNotEmpty && keys.every(sel.contains);
       if (allIn) {
@@ -704,8 +881,10 @@ class _PySourcesPageState extends State<PySourcesPage>
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('py 源性能设置',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        title: const Text(
+          'py 源性能设置',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
         contentPadding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -713,12 +892,12 @@ class _PySourcesPageState extends State<PySourcesPage>
             StatefulBuilder(
               builder: (context, setDialog) => SwitchListTile(
                 dense: true,
-                title:
-                    const Text('翻页预取', style: TextStyle(fontSize: 14)),
+                title: const Text('翻页预取', style: TextStyle(fontSize: 14)),
                 subtitle: const Text(
-                    '分类页触底前后台预拉下一页，翻页秒开但每次多一次引擎'
-                    '真实爬取；推荐页不参与。默认关。',
-                    style: TextStyle(fontSize: 11)),
+                  '分类页触底前后台预拉下一页，翻页秒开但每次多一次引擎'
+                  '真实爬取；推荐页不参与。默认关。',
+                  style: TextStyle(fontSize: 11),
+                ),
                 value: Pref.pyPrefetchEnabled,
                 onChanged: (v) => setDialog(() => Pref.pyPrefetchEnabled = v),
               ),
@@ -749,14 +928,22 @@ class _PySourcesPageState extends State<PySourcesPage>
   String get _currentSearch => _onlineTab ? _searchOnline : _searchLocal;
 
   bool get _isAllSelected {
-    final keys = _filtered(_onlineTab ? _onlineSites : _localSites, _currentSearch)
-        .map((s) => s.key);
+    final keys = _filtered(
+      _onlineTab ? _onlineSites : _localSites,
+      _currentSearch,
+    ).map((s) => s.key);
     final sel = _onlineTab ? _selOnline : _selLocal;
     return keys.isNotEmpty && keys.every(sel.contains);
   }
 
-  Widget _gate(ColorScheme cs, IconData icon, String title, String desc,
-      String button, VoidCallback onTap) {
+  Widget _gate(
+    ColorScheme cs,
+    IconData icon,
+    String title,
+    String desc,
+    String button,
+    VoidCallback onTap,
+  ) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -765,11 +952,20 @@ class _PySourcesPageState extends State<PySourcesPage>
           children: [
             Icon(icon, size: 48, color: cs.outline),
             const SizedBox(height: 12),
-            Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            Text(
+              title,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 6),
-            Text(desc,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, height: 1.5)),
+            Text(
+              desc,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: cs.onSurfaceVariant,
+                height: 1.5,
+              ),
+            ),
             const SizedBox(height: 16),
             FilledButton.tonal(onPressed: onTap, child: Text(button)),
           ],
@@ -799,16 +995,20 @@ class _PySourcesPageState extends State<PySourcesPage>
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
           child: _sectionHeader(
-              cs,
-              '在线源缓存',
-              '${online.length} 个 · 已缓存 ${PySourceStore.humanSize(PySourceStore.cachedTotalSizeIn(_cacheIndex))}',
-              onUpdate: online.isEmpty
-                  ? null
-                  : () => _checkUpdate(
-                      _multiOnline
-                          ? online.where((s) => _selOnline.contains(s.key)).toList()
-                          : online),
-              updateLabel: _multiOnline ? '更新所选' : '全部检查更新'),
+            cs,
+            '在线源缓存',
+            '${online.length} 个 · 已缓存 ${PySourceStore.humanSize(PySourceStore.cachedTotalSizeIn(_cacheIndex))}',
+            onUpdate: online.isEmpty
+                ? null
+                : () => _checkUpdate(
+                    _multiOnline
+                        ? online
+                              .where((s) => _selOnline.contains(s.key))
+                              .toList()
+                        : online,
+                  ),
+            updateLabel: _multiOnline ? '更新所选' : '全部检查更新',
+          ),
         ),
         Expanded(
           // 仅源列表滚动：.builder 惰性构建；底部预留 32 防末项被遮挡 +
@@ -817,7 +1017,11 @@ class _PySourcesPageState extends State<PySourcesPage>
               ? _empty(cs, '暂无在线 py 源（接口配置里 type=3 的源自动出现在点播源列表）')
               : ListView.builder(
                   padding: EdgeInsets.fromLTRB(
-                      12, 4, 12, 32 + MediaQuery.paddingOf(context).bottom),
+                    12,
+                    4,
+                    12,
+                    32 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   itemCount: online.length,
                   itemBuilder: (context, i) => _onlineTile(cs, online[i]),
                 ),
@@ -846,8 +1050,7 @@ class _PySourcesPageState extends State<PySourcesPage>
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-          child:
-              _sectionHeader(cs, '本地源（sdcard）', '${local.length} 个'),
+          child: _sectionHeader(cs, '本地源（sdcard）', '${local.length} 个'),
         ),
         Expanded(
           // 仅源列表滚动（SAF 批量导入已上收顶栏）；底部预留 32 防末项被
@@ -866,41 +1069,54 @@ class _PySourcesPageState extends State<PySourcesPage>
                   ),
                 )
               : local.isEmpty
-                  ? _empty(cs, '目录 ${PySourceStore.localDirPath} 下暂无 .py 文件')
-                  : ReorderableListView.builder(
-                      // 本地源手动排序：长按卡片拖动；搜索态禁拖（索引对应全量表）
-                      buildDefaultDragHandles: false,
-                      padding: EdgeInsets.fromLTRB(
-                          12, 4, 12, 32 + MediaQuery.paddingOf(context).bottom),
-                      itemCount: local.length,
-                      onReorderItem: (oldIndex, newIndex) {
-                        if (_searchLocal.isNotEmpty) return;
-                        SiteController.to
-                            .reorderPyLocalSites(oldIndex, newIndex);
-                        setState(() {});
-                      },
-                      itemBuilder: (context, i) => _localTile(
-                        cs,
-                        local[i],
-                        key: ValueKey(local[i].key),
-                        reorderIndex: _searchLocal.isEmpty ? i : null,
-                      ),
-                    ),
+              ? _empty(cs, '目录 ${PySourceStore.localDirPath} 下暂无 .py 文件')
+              : ReorderableListView.builder(
+                  // 本地源手动排序：长按卡片拖动；搜索态禁拖（索引对应全量表）
+                  buildDefaultDragHandles: false,
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    4,
+                    12,
+                    32 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  itemCount: local.length,
+                  onReorderItem: (oldIndex, newIndex) {
+                    if (_searchLocal.isNotEmpty) return;
+                    SiteController.to.reorderPyLocalSites(oldIndex, newIndex);
+                    setState(() {});
+                  },
+                  itemBuilder: (context, i) => _localTile(
+                    cs,
+                    local[i],
+                    key: ValueKey(local[i].key),
+                    reorderIndex: _searchLocal.isEmpty ? i : null,
+                  ),
+                ),
         ),
       ],
     );
   }
 
-  Widget _sectionHeader(ColorScheme cs, String title, String count,
-      {VoidCallback? onUpdate, String updateLabel = '检查更新'}) {
+  Widget _sectionHeader(
+    ColorScheme cs,
+    String title,
+    String count, {
+    VoidCallback? onUpdate,
+    String updateLabel = '检查更新',
+  }) {
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 6),
       child: Row(
         children: [
-          Text(title,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          Text(
+            title,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
           const SizedBox(width: 8),
-          Text(count, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+          Text(
+            count,
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
           const Spacer(),
           if (onUpdate != null)
             TextButton.icon(
@@ -914,9 +1130,12 @@ class _PySourcesPageState extends State<PySourcesPage>
   }
 
   Widget _empty(ColorScheme cs, String text) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-        child: Text(text, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+    ),
+  );
 
   Widget _onlineTile(ColorScheme cs, T4Site site) {
     final info = _infoOf(site.key);
@@ -934,7 +1153,9 @@ class _PySourcesPageState extends State<PySourcesPage>
             ? Checkbox(
                 value: selected,
                 onChanged: (v) => setState(() {
-                  v == true ? _selOnline.add(site.key) : _selOnline.remove(site.key);
+                  v == true
+                      ? _selOnline.add(site.key)
+                      : _selOnline.remove(site.key);
                 }),
               )
             : Icon(
@@ -942,13 +1163,16 @@ class _PySourcesPageState extends State<PySourcesPage>
                 size: 20,
                 color: cached ? cs.primary : cs.outline,
               ),
-        title: Text(site.name,
-            maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13)),
+        title: Text(
+          site.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13),
+        ),
         subtitle: Text(
           cached
               ? '已缓存 ${(size / 1024).toStringAsFixed(0)}KB · '
-                  '${cachedAt!.month}/${cachedAt.day} 缓存'
+                    '${cachedAt!.month}/${cachedAt.day} 缓存'
               : '未缓存（首次使用自动下载）',
           style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
         ),
@@ -971,7 +1195,9 @@ class _PySourcesPageState extends State<PySourcesPage>
               ),
         onTap: _multiOnline
             ? () => setState(() {
-                selected ? _selOnline.remove(site.key) : _selOnline.add(site.key);
+                selected
+                    ? _selOnline.remove(site.key)
+                    : _selOnline.add(site.key);
               })
             : null,
       ),
@@ -1002,8 +1228,12 @@ class _PySourcesPageState extends State<PySourcesPage>
     );
   }
 
-  Widget _localTile(ColorScheme cs, T4Site site,
-      {Key? key, int? reorderIndex}) {
+  Widget _localTile(
+    ColorScheme cs,
+    T4Site site, {
+    Key? key,
+    int? reorderIndex,
+  }) {
     final selected = _selLocal.contains(site.key);
     // 失效检测：sdcard 上源文件已被删除（sync 设计为不自动清理条目，
     // 防暂时移走误删）→ 卡片置灰 + 标记 + 仅保留删除，便于手动清理。
@@ -1021,18 +1251,25 @@ class _PySourcesPageState extends State<PySourcesPage>
             ? Checkbox(
                 value: selected,
                 onChanged: (v) => setState(() {
-                  v == true ? _selLocal.add(site.key) : _selLocal.remove(site.key);
+                  v == true
+                      ? _selLocal.add(site.key)
+                      : _selLocal.remove(site.key);
                 }),
               )
-            : Icon(Icons.description_outlined,
+            : Icon(
+                Icons.description_outlined,
                 size: 20,
-                color: lost ? cs.onSurfaceVariant : null),
+                color: lost ? cs.onSurfaceVariant : null,
+              ),
         title: Row(
           children: [
             Flexible(
-              child: Text(site.name,
-                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13)),
+              child: Text(
+                site.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13),
+              ),
             ),
             // 源形态角标（docs/plugin/PY-SOURCE-PROTECT-RESEARCH.md 路线 A）：
             // 二进制源（pyc/so）一眼可见；明文 py 不打标（默认形态不占位）
@@ -1043,15 +1280,15 @@ class _PySourcesPageState extends State<PySourcesPage>
             if (lost) ...[
               const SizedBox(width: 6),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
                   color: cs.onSurfaceVariant.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: Text('文件已丢失',
-                    style: TextStyle(
-                        fontSize: 10, color: cs.onSurfaceVariant)),
+                child: Text(
+                  '文件已丢失',
+                  style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant),
+                ),
               ),
             ],
           ],
@@ -1060,19 +1297,18 @@ class _PySourcesPageState extends State<PySourcesPage>
           lost
               ? '${site.key} · 源文件已从 sdcard 删除，可清理条目'
               : '可搜${site.canSearch ? '✓' : '✗'} 快搜${site.quickSearch != 0 ? '✓' : '✗'} '
-                  '筛选${site.hasFilter ? '✓' : '✗'} · ${site.key}',
+                    '筛选${site.hasFilter ? '✓' : '✗'} · ${site.key}',
           style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
         ),
         trailing: _multiLocal
             ? null
             : lost
-                ? IconButton(
-                    tooltip: '删除失效条目',
-                    icon: Icon(Icons.delete_outline,
-                        size: 17, color: cs.error),
-                    onPressed: () => _deleteLocal(site),
-                  )
-                : Row(
+            ? IconButton(
+                tooltip: '删除失效条目',
+                icon: Icon(Icons.delete_outline, size: 17, color: cs.error),
+                onPressed: () => _deleteLocal(site),
+              )
+            : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (reorderIndex != null)

@@ -7,6 +7,7 @@ import 'package:ds_player/services/follow_update_service.dart';
 import 'package:ds_player/services/webdav_sync_service.dart';
 import 'package:ds_player/pages/common/scope_args.dart';
 import 'package:ds_player/pages/common/list_search.dart';
+import 'package:ds_player/pages/common/webdav_config_dialog.dart';
 import 'package:ds_player/common/widgets/states.dart';
 import 'package:ds_player/common/widgets/ui_icon.dart';
 import 'package:ds_player/common/widgets/vod_card.dart'
@@ -166,118 +167,30 @@ class _FavoritePageState extends State<FavoritePage>
   }
 
   /// WebDAV 配置对话框：手机和电脑填同一地址 / 账号 / 远端文件名即可互通。
-  /// 长按同步按钮可再次打开修改；「清除配置」会同时清掉同步水位。
+  /// 长按同步按钮可再次打开修改；「清除配置」会同时清掉收藏与 py 源水位。
   Future<void> _showWebDavConfig() async {
-    final urlC = TextEditingController(text: Pref.webdavUrl);
-    final userC = TextEditingController(text: Pref.webdavUser);
-    final passC = TextEditingController(text: Pref.webdavPassword);
-    final pathC = TextEditingController(
-      text: Pref.webdavPath.trim().isEmpty
-          ? WebDavSyncService.defaultPath
-          : Pref.webdavPath,
+    final result = await showWebDavConfigDialog(
+      context,
+      defaultRemotePath: WebDavSyncService.defaultPath,
+      scopeLabel: '收藏',
+      remotePath: Pref.webdavPath,
+      autoSync: Pref.webdavAutoSync,
+      lastSyncAt: webdav.lastSyncAt,
+      onClearConfig: webdav.clearConfig,
     );
-    var auto = Pref.webdavAutoSync;
-    final last = webdav.lastSyncAt;
-    final lastText = last == null ? '' : last.toString().substring(0, 16);
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('WebDAV 同步设置'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: urlC,
-                  decoration: const InputDecoration(
-                    labelText: '服务器地址',
-                    hintText: 'https://dav.jianguoyun.com/dav/',
-                  ),
-                ),
-                TextField(
-                  controller: userC,
-                  decoration: const InputDecoration(labelText: '账号'),
-                ),
-                TextField(
-                  controller: passC,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: '密码 / 应用专用密码',
-                  ),
-                ),
-                TextField(
-                  controller: pathC,
-                  decoration: const InputDecoration(
-                    labelText: '远端文件名',
-                    hintText: WebDavSyncService.defaultPath,
-                  ),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    '打开收藏时自动同步',
-                    style: TextStyle(fontSize: 13),
-                  ),
-                  value: auto,
-                  onChanged: (v) => setState(() => auto = v),
-                ),
-                Text(
-                  last == null
-                      ? '手机和电脑填同一份配置，点同步即可双向合并收藏（新增/删除都会同步）。'
-                      : '上次同步：$lastText\n两端填同一份配置，点同步即可双向合并收藏。',
-                  style: const TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            if (webdav.configured)
-              TextButton(
-                onPressed: () {
-                  webdav.clearConfig();
-                  Navigator.pop(ctx, false);
-                  SmartDialog.showToast('已清除 WebDAV 配置');
-                },
-                child: const Text('清除配置'),
-              ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('保存并同步'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    // dispose 后不能再读 text，先取值
-    final url = urlC.text.trim();
-    final user = userC.text.trim();
-    final pass = passC.text;
-    final path = pathC.text.trim();
-    urlC.dispose();
-    userC.dispose();
-    passC.dispose();
-    pathC.dispose();
-
-    if (saved != true) {
+    if (!mounted) return;
+    if (result == null) {
       // 「清除配置」后 Obx 不依赖 configured，需要手动重建刷新图标
-      if (mounted) setState(() {});
+      setState(() {});
       return;
     }
-    Pref.webdavUrl = url;
-    Pref.webdavUser = user;
-    Pref.webdavPassword = pass;
-    Pref.webdavPath = path;
-    Pref.webdavAutoSync = auto;
-    if (mounted) setState(() {});
-    if (url.isEmpty || user.isEmpty) {
+    Pref.webdavUrl = result.url;
+    Pref.webdavUser = result.user;
+    Pref.webdavPassword = result.password;
+    Pref.webdavPath = result.path;
+    Pref.webdavAutoSync = result.autoSync;
+    setState(() {});
+    if (result.url.isEmpty || result.user.isEmpty) {
       SmartDialog.showToast('请填写服务器地址和账号');
       return;
     }
@@ -449,30 +362,31 @@ class _FavoritePageState extends State<FavoritePage>
               ),
             ),
           ),
-          // WebDAV 同步：点一下双向同步（未配置则弹设置），长按改设置
-          GestureDetector(
-            onLongPress: () => unawaited(_showWebDavConfig()),
-            child: Obx(
-              () => IconButton(
-                tooltip: webdav.configured
-                    ? 'WebDAV 同步（长按修改设置）'
-                    : 'WebDAV 同步设置',
-                icon: webdav.syncing.value
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        webdav.configured
-                            ? Icons.cloud_outlined
-                            : Icons.cloud_off_outlined,
-                        size: 20,
-                      ),
-                onPressed: webdav.syncing.value
-                    ? null
-                    : () => unawaited(_doSync()),
-              ),
+          // WebDAV 同步：点一下双向同步（未配置则弹设置），长按改设置。
+          // ⚠️ 长按必须用 IconButton 原生 onLongPress（同一 InkWell 处理
+          // tap/longPress）；外层 GestureDetector 包 IconButton 在手机触控的
+          // 手势竞技场里会被内层 InkWell 抢走，导致长按弹窗不触发（桌面鼠标
+          // 正常，2026-12-22 手机实锤）。图标换 1.3.9 彩色云朵 UiIcon。
+          Obx(
+            () => IconButton(
+              tooltip: webdav.configured ? 'WebDAV 同步（长按修改设置）' : 'WebDAV 同步设置',
+              icon: webdav.syncing.value
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : UiIcon(
+                      'cloud',
+                      size: 20,
+                      fallback: webdav.configured
+                          ? Icons.cloud_outlined
+                          : Icons.cloud_off_outlined,
+                    ),
+              onPressed: webdav.syncing.value
+                  ? null
+                  : () => unawaited(_doSync()),
+              onLongPress: () => unawaited(_showWebDavConfig()),
             ),
           ),
           IconButton(

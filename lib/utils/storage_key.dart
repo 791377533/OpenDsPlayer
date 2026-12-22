@@ -590,6 +590,19 @@ abstract final class SettingBoxKey {
 
   /// 上次同步成功时间（毫秒）
   static const String webdavLastSyncAt = 'webdavLastSyncAt';
+
+  // ===== WebDAV py 源同步（与收藏共用服务器配置，独立远端文件与水位）=====
+  /// py 源远端相对路径，默认 dsplayer/py_sources.json
+  static const String webdavPyPath = 'webdavPyPath';
+
+  /// 打开 Python 爬虫源页时自动同步一次（默认关）
+  static const String webdavPyAutoSync = 'webdavPyAutoSync';
+
+  /// py 源上次同步成功后的快照 JSON（三路合并的 base，用于传播删除）
+  static const String webdavPyBaseSnapshot = 'webdavPyBaseSnapshot';
+
+  /// py 源上次同步成功时间（毫秒）
+  static const String webdavPyLastSyncAt = 'webdavPyLastSyncAt';
 }
 
 abstract final class LocalCacheKey {
